@@ -1,0 +1,1 @@
+{"version":1,"nodes":[{"id":"tool.input","kind":"source","labels":["secret","untrusted"]},{"id":"validated.wrapper","kind":"sanitize","cleans":["untrusted"]},{"id":"outbound.log","kind":"sink","accepts":["secret","untrusted"]}],"edges":[{"from":"tool.input","to":"validated.wrapper"},{"from":"validated.wrapper","to":"outbound.log"}]}

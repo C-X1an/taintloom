@@ -1,0 +1,7 @@
+python3 scripts/bootstrap.py
+go version go1.23.2 linux/amd64
+Release target: go1.27.4
+No tools downloaded; no services started. Use make targets for bounded local paths.
+go test -race ./... -count=1
+ok  	github.com/C-X1an/taintloom/cmd/taintloom	1.019s
+ok  	github.com/C-X1an/taintloom/internal/flow	2.033s

@@ -1,0 +1,4 @@
+The initial graph kernel uses only the Go standard library. Original examples,
+tests and documentation are MIT-licensed. Go and future pinned x/tools retain
+their upstream BSD-style licenses. No third-party corpus is vendored in this
+seed. Python verification tools use the standard library. See DEPENDENCIES.md.

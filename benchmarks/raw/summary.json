@@ -1,0 +1,62 @@
+{
+  "host": {
+    "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.43",
+    "machine": "x86_64",
+    "cpu_count": 20,
+    "gomaxprocs": "2",
+    "go_version": "go version go1.27.4 linux/amd64",
+    "binary_sha256": "644282b142c30ff25f4ce711f33ef66bb8ff5d9dd4c454b47bac174e7432afa3",
+    "note": "Observed on local developer WSL2/Linux host; disclose host vs declared 2vCPU/4GB reference target."
+  },
+  "B02": {
+    "benchmark": "B02_PERF_001_AC_019",
+    "nodes": 100000,
+    "edges": 200000,
+    "seeds": [
+      2026120801,
+      2026120802,
+      2026120803,
+      2026120804,
+      2026120805
+    ],
+    "runs_per_seed": 10,
+    "total_samples": 50,
+    "p50_sec": 2.8677,
+    "p95_sec": 3.9265,
+    "p99_sec": 4.272,
+    "max_sec": 4.4346,
+    "peak_rss_bytes": 207589376,
+    "peak_rss_mib": 197.97,
+    "target_p95_sec": 10.0,
+    "target_peak_rss_bytes": 1000000000,
+    "target_met": true,
+    "raw_file": "benchmarks/raw/cold.jsonl"
+  },
+  "B03": {
+    "benchmark": "B03_PERF_002_AC_020",
+    "n_leaves": 200,
+    "edit_fraction": 0.1,
+    "seeds": [
+      2026120901,
+      2026120902,
+      2026120903,
+      2026120904,
+      2026120905
+    ],
+    "runs_per_seed": 10,
+    "total_paired_samples": 50,
+    "all_semantic_equal": true,
+    "median_cold_sec": 0.6229,
+    "median_warm_sec": 0.6721,
+    "median_ratio": 0.9982,
+    "p95_ratio": 1.7173,
+    "bootstrap_95ci_median_ratio": [
+      0.971,
+      1.068
+    ],
+    "target_median_ratio": 0.5,
+    "target_met": false,
+    "raw_file": "benchmarks/raw/incremental.jsonl"
+  },
+  "B03_binary_sha256": "c3ff59524199c741a0987e5daf7ac8393926714f79e18a43b62c58aef16cc1eb"
+}

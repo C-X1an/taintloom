@@ -1,0 +1,6 @@
+=== RUN   TestSourceSeed
+    flow_test.go:81: source seed lost
+--- FAIL: TestSourceSeed (0.00s)
+FAIL
+FAIL	github.com/C-X1an/taintloom/internal/flow	0.002s
+FAIL

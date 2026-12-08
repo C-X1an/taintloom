@@ -1,0 +1,407 @@
+{
+  "schema_version": 1,
+  "records": [
+    {
+      "run_id": "08f8ec2b-f69a-4f3f-b7a9-241e96462e5d",
+      "label": "fuzz-smoke",
+      "category": "verification",
+      "requirements": [
+        "AC-007"
+      ],
+      "argv": [
+        "make",
+        "fuzz"
+      ],
+      "start_utc": "2026-12-08T10:57:00.347579+00:00",
+      "end_utc": "2026-12-08T10:57:17.549577+00:00",
+      "duration_seconds": 17.19305833400017,
+      "exit_code": 0,
+      "status": "PASS",
+      "go_version": "go version go1.23.2 linux/amd64",
+      "python": "3.13.5",
+      "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+      "git_commit": null,
+      "outputs": {
+        "stdout": {
+          "path": "runs/fuzz-smoke/stdout.log",
+          "bytes": 770,
+          "sha256": "9091ca914c989ff3e9698e0c80193aaa5d2f94129ff7ee823e706d45967258f5"
+        },
+        "stderr": {
+          "path": "runs/fuzz-smoke/stderr.log",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "scope": "IR kernel only; no source/frontend/cache completion claim"
+    },
+    {
+      "run_id": "116ad067-7254-4206-922a-48ade0922793",
+      "label": "kernel-microbenchmark",
+      "category": "performance",
+      "requirements": [],
+      "argv": [
+        "make",
+        "benchmark"
+      ],
+      "start_utc": "2026-12-08T10:57:18.253561+00:00",
+      "end_utc": "2026-12-08T10:57:26.158418+00:00",
+      "duration_seconds": 7.893768194000131,
+      "exit_code": 0,
+      "status": "PASS",
+      "go_version": "go version go1.23.2 linux/amd64",
+      "python": "3.13.5",
+      "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+      "git_commit": null,
+      "outputs": {
+        "stdout": {
+          "path": "runs/kernel-microbenchmark/stdout.log",
+          "bytes": 900,
+          "sha256": "8d4a4c4639ce12746f4be5da7fdd6326677c89d412c53e55b061ce269e61e589"
+        },
+        "stderr": {
+          "path": "runs/kernel-microbenchmark/stderr.log",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "scope": "IR kernel only; no source/frontend/cache completion claim"
+    },
+    {
+      "run_id": "1b3ae9e9-394f-44fc-973d-fda22843d85e",
+      "label": "kernel-gates",
+      "category": "verification",
+      "requirements": [
+        "AC-001",
+        "AC-002",
+        "AC-003",
+        "AC-004",
+        "AC-005",
+        "AC-006",
+        "AC-007",
+        "AC-008",
+        "AC-026"
+      ],
+      "argv": [
+        "make",
+        "bootstrap",
+        "build",
+        "integrity",
+        "fmt-check",
+        "lint",
+        "typecheck",
+        "unit",
+        "integration"
+      ],
+      "start_utc": "2026-12-08T10:56:07.476419+00:00",
+      "end_utc": "2026-12-08T10:56:11.080655+00:00",
+      "duration_seconds": 3.594168489000026,
+      "exit_code": 0,
+      "status": "PASS",
+      "go_version": "go version go1.23.2 linux/amd64",
+      "python": "3.13.5",
+      "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+      "git_commit": null,
+      "outputs": {
+        "stdout": {
+          "path": "runs/kernel-gates/stdout.log",
+          "bytes": 2397,
+          "sha256": "66d72853768d5f0bc28d73d7976a885a4430d92e3974bfa9c78801e97a9ea85d"
+        },
+        "stderr": {
+          "path": "runs/kernel-gates/stderr.log",
+          "bytes": 514,
+          "sha256": "9f25aa76d7e2feb9193857d6eebb930c1303e834c04b9d3fad5f28104a5569e0"
+        }
+      },
+      "scope": "IR kernel only; no source/frontend/cache completion claim"
+    },
+    {
+      "run_id": "35c8bfbd-51ac-4cbe-88bc-648c3088568e",
+      "label": "clean-public-copy",
+      "category": "verification",
+      "requirements": [
+        "AC-021"
+      ],
+      "argv": [
+        "make",
+        "clean-verify"
+      ],
+      "start_utc": "2026-12-08T10:57:41.193986+00:00",
+      "end_utc": "2026-12-08T10:58:00.476971+00:00",
+      "duration_seconds": 19.27366491099997,
+      "exit_code": 0,
+      "status": "PASS",
+      "go_version": "go version go1.23.2 linux/amd64",
+      "python": "3.13.5",
+      "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+      "git_commit": null,
+      "outputs": {
+        "stdout": {
+          "path": "runs/clean-public-copy/stdout.log",
+          "bytes": 3614,
+          "sha256": "9b0c4b2948f479c454629c19d7a2a307a70b14e8fb437b999e0890ec5c67f0f4"
+        },
+        "stderr": {
+          "path": "runs/clean-public-copy/stderr.log",
+          "bytes": 514,
+          "sha256": "9f25aa76d7e2feb9193857d6eebb930c1303e834c04b9d3fad5f28104a5569e0"
+        }
+      },
+      "scope": "IR kernel only; no source/frontend/cache completion claim"
+    },
+    {
+      "run_id": "39b69884-e39b-4a27-9ae2-5c33e577866a",
+      "label": "independent-oracle",
+      "category": "verification",
+      "requirements": [
+        "AC-003",
+        "AC-004",
+        "AC-008"
+      ],
+      "argv": [
+        "make",
+        "property"
+      ],
+      "start_utc": "2026-12-08T10:56:11.872613+00:00",
+      "end_utc": "2026-12-08T10:56:25.277098+00:00",
+      "duration_seconds": 13.393675400999996,
+      "exit_code": 0,
+      "status": "PASS",
+      "go_version": "go version go1.23.2 linux/amd64",
+      "python": "3.13.5",
+      "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+      "git_commit": null,
+      "outputs": {
+        "stdout": {
+          "path": "runs/independent-oracle/stdout.log",
+          "bytes": 580,
+          "sha256": "6397386a9d336c4a9bee2c93033d851c7196666cd384d3bc54a57c55f935e8ae"
+        },
+        "stderr": {
+          "path": "runs/independent-oracle/stderr.log",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "scope": "IR kernel only; no source/frontend/cache completion claim"
+    },
+    {
+      "run_id": "47875177-1f07-4cb8-ab47-89f4118d1ea0",
+      "label": "negative-controls",
+      "category": "verification",
+      "requirements": [
+        "AC-024"
+      ],
+      "argv": [
+        "make",
+        "mutation"
+      ],
+      "start_utc": "2026-12-08T10:56:29.080217+00:00",
+      "end_utc": "2026-12-08T10:56:33.738555+00:00",
+      "duration_seconds": 4.644635180000023,
+      "exit_code": 0,
+      "status": "PASS",
+      "go_version": "go version go1.23.2 linux/amd64",
+      "python": "3.13.5",
+      "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+      "git_commit": null,
+      "outputs": {
+        "stdout": {
+          "path": "runs/negative-controls/stdout.log",
+          "bytes": 311,
+          "sha256": "34c4e0341474d20b95329b299cdfd5e93c14d596600591554212d2fd2bb9e988"
+        },
+        "stderr": {
+          "path": "runs/negative-controls/stderr.log",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "scope": "IR kernel only; no source/frontend/cache completion claim"
+    },
+    {
+      "run_id": "632f3199-2184-4b10-921d-200b8662fb34",
+      "label": "race-detector",
+      "category": "verification",
+      "requirements": [
+        "AC-003",
+        "AC-004"
+      ],
+      "argv": [
+        "make",
+        "race"
+      ],
+      "start_utc": "2026-12-08T10:56:34.685485+00:00",
+      "end_utc": "2026-12-08T10:56:47.567058+00:00",
+      "duration_seconds": 12.870931679000023,
+      "exit_code": 0,
+      "status": "PASS",
+      "go_version": "go version go1.23.2 linux/amd64",
+      "python": "3.13.5",
+      "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+      "git_commit": null,
+      "outputs": {
+        "stdout": {
+          "path": "runs/race-detector/stdout.log",
+          "bytes": 307,
+          "sha256": "c1a39c4cd0bc1c4f3b8ad47f298611f73f8dc7a5413a2fd2ed678c80b9674128"
+        },
+        "stderr": {
+          "path": "runs/race-detector/stderr.log",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "scope": "IR kernel only; no source/frontend/cache completion claim"
+    },
+    {
+      "run_id": "8be0d86f-2b90-48a4-8a6f-aac95dde533e",
+      "label": "final-kernel-gates",
+      "category": "verification",
+      "requirements": [
+        "AC-001",
+        "AC-007",
+        "AC-022"
+      ],
+      "argv": [
+        "make",
+        "bootstrap",
+        "build",
+        "integrity",
+        "fmt-check",
+        "lint",
+        "typecheck",
+        "unit",
+        "integration",
+        "security-local"
+      ],
+      "start_utc": "2026-12-08T11:03:34.635758+00:00",
+      "end_utc": "2026-12-08T11:03:39.598549+00:00",
+      "duration_seconds": 4.95318370200016,
+      "exit_code": 0,
+      "status": "PASS",
+      "go_version": "go version go1.23.2 linux/amd64",
+      "python": "3.13.5",
+      "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+      "git_commit": null,
+      "outputs": {
+        "stdout": {
+          "path": "runs/final-kernel-gates/stdout.log",
+          "bytes": 2667,
+          "sha256": "d85609f79474698d4784713b636ee9fd48761f07bdcb9955ac655fbc34443d68"
+        },
+        "stderr": {
+          "path": "runs/final-kernel-gates/stderr.log",
+          "bytes": 514,
+          "sha256": "efb22aa01e6e9d78e09430af347e5d531f51e64c5f18e74919db98307fd5dd4a"
+        }
+      },
+      "scope": "IR kernel only; no source/frontend/cache completion claim"
+    },
+    {
+      "run_id": "b0def700-2297-4027-9d7f-10bea69bf26d",
+      "label": "final-clean-public-copy",
+      "category": "verification",
+      "requirements": [
+        "AC-021"
+      ],
+      "argv": [
+        "make",
+        "clean-verify"
+      ],
+      "start_utc": "2026-12-08T11:04:30.166394+00:00",
+      "end_utc": "2026-12-08T11:04:48.892020+00:00",
+      "duration_seconds": 18.716821007999897,
+      "exit_code": 0,
+      "status": "PASS",
+      "go_version": "go version go1.23.2 linux/amd64",
+      "python": "3.13.5",
+      "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+      "git_commit": null,
+      "outputs": {
+        "stdout": {
+          "path": "runs/final-clean-public-copy/stdout.log",
+          "bytes": 3614,
+          "sha256": "f7b55b8220c0bcc64eb818f73943a0487e70dd74a750a6e388d10bdfbc30582c"
+        },
+        "stderr": {
+          "path": "runs/final-clean-public-copy/stderr.log",
+          "bytes": 514,
+          "sha256": "57bccbad8f4588a0c1e6eca46b865af14e829c17dd7a9c4813e8c97bcc1dabf9"
+        }
+      },
+      "scope": "IR kernel only; no source/frontend/cache completion claim"
+    },
+    {
+      "run_id": "bb10c740-50fa-40da-927f-15ca9762f389",
+      "label": "target-toolchain-gate",
+      "category": "verification",
+      "requirements": [
+        "AC-021"
+      ],
+      "argv": [
+        "make",
+        "toolchain-check"
+      ],
+      "start_utc": "2026-12-08T10:58:01.153684+00:00",
+      "end_utc": "2026-12-08T10:58:01.169511+00:00",
+      "duration_seconds": 0.007805964999988646,
+      "exit_code": 2,
+      "status": "FAIL",
+      "go_version": "go version go1.23.2 linux/amd64",
+      "python": "3.13.5",
+      "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+      "git_commit": null,
+      "outputs": {
+        "stdout": {
+          "path": "runs/target-toolchain-gate/stdout.log",
+          "bytes": 103,
+          "sha256": "05a9a2b48c6950171f8977e100cfe8882d0578091bbdeaf181a37b16854d57a3"
+        },
+        "stderr": {
+          "path": "runs/target-toolchain-gate/stderr.log",
+          "bytes": 49,
+          "sha256": "7c0f88b0d20a34a3674d79058ec807311209f595bb06f1de9871e74300f0a221"
+        }
+      },
+      "scope": "IR kernel only; no source/frontend/cache completion claim"
+    },
+    {
+      "run_id": "f2f88779-c065-4a38-929a-cdff74c09b68",
+      "label": "real-ir-demo",
+      "category": "verification",
+      "requirements": [
+        "AC-001",
+        "AC-002"
+      ],
+      "argv": [
+        "make",
+        "demo"
+      ],
+      "start_utc": "2026-12-08T10:57:26.774736+00:00",
+      "end_utc": "2026-12-08T10:57:28.159731+00:00",
+      "duration_seconds": 1.3764699340001698,
+      "exit_code": 0,
+      "status": "PASS",
+      "go_version": "go version go1.23.2 linux/amd64",
+      "python": "3.13.5",
+      "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+      "git_commit": null,
+      "outputs": {
+        "stdout": {
+          "path": "runs/real-ir-demo/stdout.log",
+          "bytes": 314,
+          "sha256": "f06a308b4139269a6edc5f4e205ea825f29952b65f72d21fb7d47b585911558a"
+        },
+        "stderr": {
+          "path": "runs/real-ir-demo/stderr.log",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "scope": "IR kernel only; no source/frontend/cache completion claim"
+    }
+  ],
+  "note": "No git commit existed when these runs were captured. Final source fingerprints are separate; no external attestation is claimed."
+}

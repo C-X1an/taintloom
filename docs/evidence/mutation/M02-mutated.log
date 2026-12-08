@@ -1,0 +1,6 @@
+=== RUN   TestUnknownIncomplete
+    flow_test.go:44: unknown coverage: {Version:1 Coverage:COMPLETE Reasons:[] Findings:[] Work:0}
+--- FAIL: TestUnknownIncomplete (0.00s)
+FAIL
+FAIL	github.com/C-X1an/taintloom/internal/flow	0.002s
+FAIL

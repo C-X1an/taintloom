@@ -1,0 +1,29 @@
+{
+  "recorded_at": "2026-12-08",
+  "scope": "final code/tests/tooling/contracts at packaging; not retroactive run-time provenance",
+  "sha256": {
+    "cmd/taintloom/main.go": "3627675ae3ebd2a1704e5f2b80be39584737abbbec2923a4f092e32bb6f1fbf9",
+    "cmd/taintloom/main_test.go": "f0d508ff8041d57b6cf96342afffd38bd76d5abc477bbfc5b23be276d1e93d0e",
+    "internal/flow/flow_test.go": "71dcb2b2dda82a826baab6e07182c54332901a7e6927d7828a96b0a8aa47cfbf",
+    "internal/flow/graph.go": "01e5791c2116e8ce1123207a8abd22317f068ce06e307cb359c6edf8b78f9280",
+    "internal/flow/solve.go": "d21cfbb79c975c7519590e27c941579cceb9fe0f86b1ca931fc5213f4d4a11d0",
+    "tests/test_integration.py": "2ce8f3826d345f25c4429032311afd3cafb7f895622bb411bf72800332868a87",
+    "scripts/bootstrap.py": "99e02847e62ffb187eb669258aa84c96f55e9ca008d822c9b2dac9e30e983fb2",
+    "scripts/check_contract.py": "c7cacc017e5b6762ab4e1080112263d3fc2ee5981a295a51ae9332e47d8f5c34",
+    "scripts/clean_verify.py": "a20020b0286ea8b6363647b306b31f1c3774cd792bbff8ce3157132f7f81e9b2",
+    "scripts/demo.py": "e47f876433c06e9d25f363edbd2edd39d6f3a3aeca6b5b150e7c275a7bcc8d23",
+    "scripts/disk_budget.py": "6c1510b9b653d888067086beb422aa07f8a84af3b07cec9ed30810d1bc7e1c68",
+    "scripts/fmt_check.py": "a081cb0b966523cc0e84234a7ed5b6dabb5e031bc476dec5d2fb94bdb4c8c0eb",
+    "scripts/mutation.py": "1a15d8cc55d2bff6a70d025c7eae17e4260e194cb708e9de702e15c62f107b21",
+    "scripts/not_ready.py": "3f228bbd2298b16dbc255c44d2c99fddc00907dca79e2bfba0a253fd17143699",
+    "scripts/oracle.py": "a11c44d95dbe7bc73d2a9dc7f025bd8b245ffc27e1df078aa850b87d91a9e94d",
+    "scripts/public_audit.py": "7b8ddd4b1a98278aebf44a614c0e7bd9e8fdeb2de345956297d0ce003c622d92",
+    "scripts/run_evidence.py": "1bc794687b8e2264225faabd693aa0799f4984bafd66ee5a623e4f1f219091d1",
+    "examples/flow.json": "9c87946f189086946779411dc2216f2043b1a15ebed33fe7337c69a82928b3b2",
+    "spec/acceptance.json": "58da1ea5df68b1cf3afe6635d690854a599292b7cfbbb611da35f769d6a7a059",
+    "spec/contract.lock.json": "954a65ec671bcf35b4bc80d31fe5daf493c85566e765b39e364ba12853865257",
+    "go.mod": "1a0c14cb9ad98d40a1e9f5219b77f433c41e7365c13ed1e2135b4d05ab7fae8b",
+    ".go-version": "8aaa0ceebbb8c07a5ee02836f7c2a290165924c9ada2b5c7b9b92f361a28a553",
+    "Makefile": "4faf29afd6d35b7833d2da2df5f78dff85d588b41fbc73a94fdf6d9a9d8c2533"
+  }
+}

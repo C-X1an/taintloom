@@ -1,0 +1,6 @@
+python3 scripts/bootstrap.py
+go version go1.23.2 linux/amd64
+Release target: go1.27.4
+No tools downloaded; no services started. Use make targets for bounded local paths.
+python3 scripts/mutation.py
+{"status": "PASS", "killed_mutants": 5, "protocol": "baseline pass -> expected assertion fail -> restored pass"}

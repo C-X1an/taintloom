@@ -1,0 +1,50 @@
+name: TaintLoom v1 verification
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: .go-version
+          cache: false
+      - name: Trusted offline dependency preparation
+        run: |
+          mkdir -p .work/cache/go-mod .work/cache/go-build .work/tmp .work/bin
+          GOTOOLCHAIN=local GOMODCACHE="$PWD/.work/cache/go-mod" GOPROXY=https://proxy.golang.org,direct GOSUMDB=sum.golang.org go mod download
+      - name: Toolchain and kernel gates (incl. race detector and 5,096-graph oracle)
+        run: make toolchain-check verify-kernel
+      - name: Full Go source acceptance, eval corpus, demos, fuzz, 9 mutants, public audit
+        run: make acceptance-full fuzz mutation security-local demo demo-source
+      - name: Clean public-only checkout reproduction
+        run: make clean-verify
+  vulnerability-scan:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: .go-version
+          cache: false
+      - name: Install pinned govulncheck v1.10.0 and scan
+        run: |
+          mkdir -p .work/tools/bin .work/cache/go-mod .work/cache/go-build .work/tmp
+          GOTOOLCHAIN=local GOMODCACHE="$PWD/.work/cache/go-mod" GOCACHE="$PWD/.work/cache/go-build" GOBIN="$PWD/.work/tools/bin" GOPROXY=https://proxy.golang.org,direct GOSUMDB=sum.golang.org go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          PATH="$PWD/.work/tools/bin:$PATH" make security-online

@@ -1,0 +1,7 @@
+python3 scripts/bootstrap.py
+go version go1.23.2 linux/amd64
+Release target: go1.27.4
+No tools downloaded; no services started. Use make targets for bounded local paths.
+go build -trimpath -o .work/bin/taintloom ./cmd/taintloom
+python3 scripts/oracle.py
+{"status": "PASS", "seed": 20261208, "exhaustive_fixed_label_4node_edge_subsets": 4096, "random_graphs": 1000, "random_permutation_checks": 1000, "total_graph_cases": 5096, "duration_seconds": 11.77332121400002, "oracle": "Floyd-Warshall category-filtered distances; witness validation; not all label assignments exhaustive"}

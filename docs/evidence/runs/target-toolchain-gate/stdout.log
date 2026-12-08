@@ -1,0 +1,1 @@
+NOT RUN: release requires exact supported .go-version; compatibility compiler is not release evidence.

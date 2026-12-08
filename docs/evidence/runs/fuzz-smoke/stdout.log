@@ -1,0 +1,13 @@
+python3 scripts/bootstrap.py
+go version go1.23.2 linux/amd64
+Release target: go1.27.4
+No tools downloaded; no services started. Use make targets for bounded local paths.
+go test ./internal/flow -run '^$' -fuzz '^FuzzDecode$' -fuzztime=10s -parallel=2
+fuzz: elapsed: 0s, gathering baseline coverage: 0/4 completed
+fuzz: elapsed: 0s, gathering baseline coverage: 4/4 completed, now fuzzing with 2 workers
+fuzz: elapsed: 3s, execs: 11437 (3810/sec), new interesting: 48 (total: 52)
+fuzz: elapsed: 6s, execs: 146720 (45119/sec), new interesting: 64 (total: 68)
+fuzz: elapsed: 9s, execs: 183254 (12172/sec), new interesting: 67 (total: 71)
+fuzz: elapsed: 11s, execs: 183254 (0/sec), new interesting: 67 (total: 71)
+PASS
+ok  	github.com/C-X1an/taintloom/internal/flow	11.010s

@@ -1,0 +1,281 @@
+{
+  "status": "PASS",
+  "scope": "five enumerated kernel mutants only; frontend/cache mutants not yet implemented",
+  "mutants": [
+    {
+      "id": "M01",
+      "test": "TestCategorySanitization",
+      "status": "PASS",
+      "sequence": [
+        {
+          "stage": "baseline",
+          "argv": [
+            "go",
+            "test",
+            "./internal/flow",
+            "-count=1",
+            "-run",
+            "^TestCategorySanitization$",
+            "-v"
+          ],
+          "exit": 0,
+          "log": "M01-baseline.log",
+          "sha256": "d67fda3070bbe0ffda396f61867e72ddd85a4ac12b7193e8711c269f2176eff6",
+          "source_sha256": "d21cfbb79c975c7519590e27c941579cceb9fe0f86b1ca931fc5213f4d4a11d0"
+        },
+        {
+          "stage": "mutated",
+          "argv": [
+            "go",
+            "test",
+            "./internal/flow",
+            "-count=1",
+            "-run",
+            "^TestCategorySanitization$",
+            "-v"
+          ],
+          "exit": 1,
+          "log": "M01-mutated.log",
+          "sha256": "d229fdbb0d22df01c5c4c6d6f4df0897546116e2d24db7c0dc8f42fab305b7bd",
+          "source_sha256": "61029f5dd81db5d74213e92756dffb25f92dc7ddd68eada4abcfc163c0ab32c6"
+        },
+        {
+          "stage": "restored",
+          "argv": [
+            "go",
+            "test",
+            "./internal/flow",
+            "-count=1",
+            "-run",
+            "^TestCategorySanitization$",
+            "-v"
+          ],
+          "exit": 0,
+          "log": "M01-restored.log",
+          "sha256": "d67fda3070bbe0ffda396f61867e72ddd85a4ac12b7193e8711c269f2176eff6",
+          "source_sha256": "d21cfbb79c975c7519590e27c941579cceb9fe0f86b1ca931fc5213f4d4a11d0"
+        }
+      ]
+    },
+    {
+      "id": "M02",
+      "test": "TestUnknownIncomplete",
+      "status": "PASS",
+      "sequence": [
+        {
+          "stage": "baseline",
+          "argv": [
+            "go",
+            "test",
+            "./internal/flow",
+            "-count=1",
+            "-run",
+            "^TestUnknownIncomplete$",
+            "-v"
+          ],
+          "exit": 0,
+          "log": "M02-baseline.log",
+          "sha256": "0d9226817d03909d4ab03830a3071bbcd587a2e55977ddb8a39291417e12de54",
+          "source_sha256": "d21cfbb79c975c7519590e27c941579cceb9fe0f86b1ca931fc5213f4d4a11d0"
+        },
+        {
+          "stage": "mutated",
+          "argv": [
+            "go",
+            "test",
+            "./internal/flow",
+            "-count=1",
+            "-run",
+            "^TestUnknownIncomplete$",
+            "-v"
+          ],
+          "exit": 1,
+          "log": "M02-mutated.log",
+          "sha256": "b54cf2d623bbb3d944c9c5cd4187085f17a98abec611cc36edddabc3eab06525",
+          "source_sha256": "bdd8b5d5f98920e3b444a853112054b9a81fd9f67e87d4286ede617e316f40a0"
+        },
+        {
+          "stage": "restored",
+          "argv": [
+            "go",
+            "test",
+            "./internal/flow",
+            "-count=1",
+            "-run",
+            "^TestUnknownIncomplete$",
+            "-v"
+          ],
+          "exit": 0,
+          "log": "M02-restored.log",
+          "sha256": "0d9226817d03909d4ab03830a3071bbcd587a2e55977ddb8a39291417e12de54",
+          "source_sha256": "d21cfbb79c975c7519590e27c941579cceb9fe0f86b1ca931fc5213f4d4a11d0"
+        }
+      ]
+    },
+    {
+      "id": "M03",
+      "test": "TestBudget",
+      "status": "PASS",
+      "sequence": [
+        {
+          "stage": "baseline",
+          "argv": [
+            "go",
+            "test",
+            "./internal/flow",
+            "-count=1",
+            "-run",
+            "^TestBudget$",
+            "-v"
+          ],
+          "exit": 0,
+          "log": "M03-baseline.log",
+          "sha256": "9dea12441b7bdf7b47c86eaace04c26ffd40b4fffbe3f65585ff84cce6eb34de",
+          "source_sha256": "d21cfbb79c975c7519590e27c941579cceb9fe0f86b1ca931fc5213f4d4a11d0"
+        },
+        {
+          "stage": "mutated",
+          "argv": [
+            "go",
+            "test",
+            "./internal/flow",
+            "-count=1",
+            "-run",
+            "^TestBudget$",
+            "-v"
+          ],
+          "exit": 1,
+          "log": "M03-mutated.log",
+          "sha256": "298ae931e22d9aa04a2a51560873d3c2d685be7e86083e714cb6f904bd4d03d1",
+          "source_sha256": "057370dffb418fc6533cd86a79c14ef698de7609b7384f1bfcf1ed3f77322671"
+        },
+        {
+          "stage": "restored",
+          "argv": [
+            "go",
+            "test",
+            "./internal/flow",
+            "-count=1",
+            "-run",
+            "^TestBudget$",
+            "-v"
+          ],
+          "exit": 0,
+          "log": "M03-restored.log",
+          "sha256": "9dea12441b7bdf7b47c86eaace04c26ffd40b4fffbe3f65585ff84cce6eb34de",
+          "source_sha256": "d21cfbb79c975c7519590e27c941579cceb9fe0f86b1ca931fc5213f4d4a11d0"
+        }
+      ]
+    },
+    {
+      "id": "M04",
+      "test": "TestSourceSeed",
+      "status": "PASS",
+      "sequence": [
+        {
+          "stage": "baseline",
+          "argv": [
+            "go",
+            "test",
+            "./internal/flow",
+            "-count=1",
+            "-run",
+            "^TestSourceSeed$",
+            "-v"
+          ],
+          "exit": 0,
+          "log": "M04-baseline.log",
+          "sha256": "aaea296a8c00f5d6094e4efa68bdd24adbcf752c564bd8d6112bef22afacef0b",
+          "source_sha256": "d21cfbb79c975c7519590e27c941579cceb9fe0f86b1ca931fc5213f4d4a11d0"
+        },
+        {
+          "stage": "mutated",
+          "argv": [
+            "go",
+            "test",
+            "./internal/flow",
+            "-count=1",
+            "-run",
+            "^TestSourceSeed$",
+            "-v"
+          ],
+          "exit": 1,
+          "log": "M04-mutated.log",
+          "sha256": "1f42c30c058730c69faf263670564f4f112b1202c85fe41a965f35d9682b71f6",
+          "source_sha256": "9c38c58eabd27b826a1b2e522200c5fe4c9ba1212bd65312655398191fe35e79"
+        },
+        {
+          "stage": "restored",
+          "argv": [
+            "go",
+            "test",
+            "./internal/flow",
+            "-count=1",
+            "-run",
+            "^TestSourceSeed$",
+            "-v"
+          ],
+          "exit": 0,
+          "log": "M04-restored.log",
+          "sha256": "eca3d9d274660fd4c8036a883bcdbe243e59fdf9aa5fd22ac536445e3a6b3be4",
+          "source_sha256": "d21cfbb79c975c7519590e27c941579cceb9fe0f86b1ca931fc5213f4d4a11d0"
+        }
+      ]
+    },
+    {
+      "id": "M05",
+      "test": "TestSinkCategory",
+      "status": "PASS",
+      "sequence": [
+        {
+          "stage": "baseline",
+          "argv": [
+            "go",
+            "test",
+            "./internal/flow",
+            "-count=1",
+            "-run",
+            "^TestSinkCategory$",
+            "-v"
+          ],
+          "exit": 0,
+          "log": "M05-baseline.log",
+          "sha256": "966d966529bed914f04010b16fe7330b45441f105fd108728334a32dd6f26796",
+          "source_sha256": "d21cfbb79c975c7519590e27c941579cceb9fe0f86b1ca931fc5213f4d4a11d0"
+        },
+        {
+          "stage": "mutated",
+          "argv": [
+            "go",
+            "test",
+            "./internal/flow",
+            "-count=1",
+            "-run",
+            "^TestSinkCategory$",
+            "-v"
+          ],
+          "exit": 1,
+          "log": "M05-mutated.log",
+          "sha256": "058807c1d0d2b62fcfbd275b60f11aa377bf5f5f7d52df9f0fcdc8dd3f8a99ff",
+          "source_sha256": "e0002a2392409f25d05557778934db8ace4d42a680bdb17668bc129916eadeab"
+        },
+        {
+          "stage": "restored",
+          "argv": [
+            "go",
+            "test",
+            "./internal/flow",
+            "-count=1",
+            "-run",
+            "^TestSinkCategory$",
+            "-v"
+          ],
+          "exit": 0,
+          "log": "M05-restored.log",
+          "sha256": "966d966529bed914f04010b16fe7330b45441f105fd108728334a32dd6f26796",
+          "source_sha256": "d21cfbb79c975c7519590e27c941579cceb9fe0f86b1ca931fc5213f4d4a11d0"
+        }
+      ]
+    }
+  ]
+}

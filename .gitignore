@@ -1,0 +1,12 @@
+/.work/
+/__pycache__/
+**/__pycache__/
+*.pyc
+*.prof
+.env
+.env.*
+!.env.example
+*.token
+*.key
+*.pem
+/private/

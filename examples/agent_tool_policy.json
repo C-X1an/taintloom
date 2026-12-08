@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "models": [
+    {
+      "symbol": "example.org/agenttool/input.ReadToolArg",
+      "kind": "source",
+      "results": [0],
+      "categories": ["untrusted"]
+    },
+    {
+      "symbol": "example.org/agenttool/input.ReadAPIToken",
+      "kind": "source",
+      "results": [0],
+      "categories": ["secret"]
+    },
+    {
+      "symbol": "example.org/agenttool/safe.ValidateCommand",
+      "kind": "sanitizer",
+      "args": [0],
+      "results": [0],
+      "categories": ["untrusted"],
+      "precondition": "trusted_model"
+    },
+    {
+      "symbol": "example.org/agenttool/sink.ExecCommand",
+      "kind": "sink",
+      "args": [0],
+      "categories": ["untrusted"]
+    },
+    {
+      "symbol": "example.org/agenttool/sink.ExportTelemetry",
+      "kind": "sink",
+      "args": [0],
+      "categories": ["secret"]
+    }
+  ]
+}

@@ -1,0 +1,1 @@
+{"version": 1, "nodes": [{"id": "n0", "kind": "sanitize", "cleans": ["x"]}, {"id": "t", "kind": "sink", "accepts": ["x"]}, {"id": "s2", "kind": "source", "labels": ["y"]}, {"id": "t2", "kind": "sink"}, {"id": "s", "kind": "source", "labels": ["x", "y"]}], "edges": [{"from": "t", "to": "t2"}, {"from": "s2", "to": "n0"}, {"from": "t", "to": "t"}, {"from": "t2", "to": "s2"}]}

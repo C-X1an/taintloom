@@ -1,0 +1,10 @@
+test_ambiguity_rejected (test_integration.CLIContract.test_ambiguity_rejected) ... ok
+test_budget_not_safe (test_integration.CLIContract.test_budget_not_safe) ... ok
+test_complete_empty (test_integration.CLIContract.test_complete_empty) ... ok
+test_demo_findings (test_integration.CLIContract.test_demo_findings) ... ok
+test_unknown_dominates_empty (test_integration.CLIContract.test_unknown_dominates_empty) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.016s
+
+OK

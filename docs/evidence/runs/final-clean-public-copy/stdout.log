@@ -1,0 +1,92 @@
+python3 scripts/bootstrap.py
+go version go1.23.2 linux/amd64
+Release target: go1.27.4
+No tools downloaded; no services started. Use make targets for bounded local paths.
+python3 scripts/clean_verify.py
+make[1]: Entering directory '/mnt/data/taintloom_handoff/public/.work/clean/checkout-ag336hqr/source'
+python3 scripts/bootstrap.py
+go version go1.23.2 linux/amd64
+Release target: go1.27.4
+No tools downloaded; no services started. Use make targets for bounded local paths.
+make[1]: Leaving directory '/mnt/data/taintloom_handoff/public/.work/clean/checkout-ag336hqr/source'
+make[1]: Entering directory '/mnt/data/taintloom_handoff/public/.work/clean/checkout-ag336hqr/source'
+python3 scripts/bootstrap.py
+go version go1.23.2 linux/amd64
+Release target: go1.27.4
+No tools downloaded; no services started. Use make targets for bounded local paths.
+go build -trimpath -o .work/bin/taintloom ./cmd/taintloom
+python3 scripts/fmt_check.py
+PASS gofmt
+go vet ./...
+go test ./... -run '^$'
+ok  	github.com/C-X1an/taintloom/cmd/taintloom	0.002s [no tests to run]
+ok  	github.com/C-X1an/taintloom/internal/flow	0.002s [no tests to run]
+go test ./... -count=1 -v
+=== RUN   TestCLIExitCoverage
+=== RUN   TestCLIExitCoverage/empty
+=== RUN   TestCLIExitCoverage/flow
+=== RUN   TestCLIExitCoverage/invalid
+=== RUN   TestCLIExitCoverage/unknown
+--- PASS: TestCLIExitCoverage (0.00s)
+    --- PASS: TestCLIExitCoverage/empty (0.00s)
+    --- PASS: TestCLIExitCoverage/flow (0.00s)
+    --- PASS: TestCLIExitCoverage/invalid (0.00s)
+    --- PASS: TestCLIExitCoverage/unknown (0.00s)
+=== RUN   TestCLIInvalidOptions
+--- PASS: TestCLIInvalidOptions (0.00s)
+=== RUN   TestCLIRejectSymlinkAndDirectory
+--- PASS: TestCLIRejectSymlinkAndDirectory (0.00s)
+PASS
+ok  	github.com/C-X1an/taintloom/cmd/taintloom	0.004s
+=== RUN   TestCategorySanitization
+--- PASS: TestCategorySanitization (0.00s)
+=== RUN   TestSinkCategory
+--- PASS: TestSinkCategory (0.00s)
+=== RUN   TestUnknownIncomplete
+--- PASS: TestUnknownIncomplete (0.00s)
+=== RUN   TestBudget
+--- PASS: TestBudget (0.00s)
+=== RUN   TestCancellationNoSources
+--- PASS: TestCancellationNoSources (0.00s)
+=== RUN   TestCycleAndWitness
+--- PASS: TestCycleAndWitness (0.00s)
+=== RUN   TestSourceSeed
+--- PASS: TestSourceSeed (0.00s)
+=== RUN   TestInvalidGraphs
+--- PASS: TestInvalidGraphs (0.10s)
+=== RUN   TestDecodeAndDuplicateEdges
+--- PASS: TestDecodeAndDuplicateEdges (0.00s)
+=== RUN   TestConcurrentReadOnly
+--- PASS: TestConcurrentReadOnly (0.00s)
+=== RUN   TestStructuralLimits
+--- PASS: TestStructuralLimits (0.00s)
+=== RUN   FuzzDecode
+=== RUN   FuzzDecode/seed#0
+=== RUN   FuzzDecode/seed#1
+=== RUN   FuzzDecode/seed#2
+=== RUN   FuzzDecode/seed#3
+--- PASS: FuzzDecode (0.00s)
+    --- PASS: FuzzDecode/seed#0 (0.00s)
+    --- PASS: FuzzDecode/seed#1 (0.00s)
+    --- PASS: FuzzDecode/seed#2 (0.00s)
+    --- PASS: FuzzDecode/seed#3 (0.00s)
+PASS
+ok  	github.com/C-X1an/taintloom/internal/flow	0.112s
+python3 -m unittest discover -s tests -p 'test_*.py' -v
+python3 scripts/check_contract.py
+PASS locked acceptance contract; 28 unique criteria
+python3 scripts/public_audit.py
+{
+  "status": "PASS",
+  "public_files_checked": 56,
+  "errors": [],
+  "limitations": [
+    "regex scan is incomplete",
+    "prior Git history and binary assets require separate review",
+    "private handoff must never be published"
+  ]
+}
+python3 scripts/demo.py
+PASS real IR demo; .work/demo.html and .work/demo-result.json
+make[1]: Leaving directory '/mnt/data/taintloom_handoff/public/.work/clean/checkout-ag336hqr/source'
+PASS fresh public-only copy and empty build cache; target toolchain is a separate gate

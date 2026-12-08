@@ -1,0 +1,7 @@
+python3 scripts/bootstrap.py
+go version go1.23.2 linux/amd64
+Release target: go1.27.4
+No tools downloaded; no services started. Use make targets for bounded local paths.
+go build -trimpath -o .work/bin/taintloom ./cmd/taintloom
+python3 scripts/demo.py
+PASS real IR demo; .work/demo.html and .work/demo-result.json

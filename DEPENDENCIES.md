@@ -1,0 +1,16 @@
+# Dependency decisions
+
+| Dependency | Pin / strategy | License | Purpose and alternatives | Security/maintenance/cost |
+|---|---|---|---|---|
+| Go | `1.27.4` (pinned in `.go-version`, `go.mod` `go 1.26.0`) | Go BSD-style | Single binary, standard library, SSA ecosystem | Verified on `go1.27.4 linux/amd64`; `govulncheck` clean |
+| `golang.org/x/tools` | `v0.53.0` (verified in `go.sum`) | BSD-3-Clause | Typed Go package loading (`go/packages`), SSA (`go/ssa`), RTA (`go/callgraph/rta`) | Minimal official Go team library; `internal/flow` remains stdlib-only |
+| `golang.org/x/mod` | `v0.43.0` (verified in `go.sum`) | BSD-3-Clause | Strict main-module `go.mod` parsing (`modfile.Parse`) for `replace` escape validation | Official Go team library |
+| `golang.org/x/sync` | `v0.25.0` (indirect via `x/tools`, verified in `go.sum`) | BSD-3-Clause | Transitive dependency of `x/tools` | Official Go team library |
+| Python | >=3.11 standard library | PSF | Independent oracle, evals, benchmarks, mutation, evidence & audit scripts | Zero pip dependencies required |
+| Git / Make / `unshare` | System tools | GPLv2 / GPLv3 / util-linux | Version identity, task runner, Linux network namespace isolation | No repository hooks executed during analysis |
+| `actions/checkout` | `3d3c42e5aac5ba805825da76410c181273ba90b1` (v7) | MIT | CI checkout | Read-only token, `persist-credentials: false` |
+| `actions/setup-go` | `d8cbb8045d7f43706b9177cceb36c1f91a6644d5` (v7) | MIT | Pin Go 1.27.4 in CI | `cache: false` for clean reproducibility |
+| `govulncheck` | `v1.10.0` (installed into owned tool dir / CI) | Go BSD-style | Vulnerability scan of built Go packages | Run via `make security-online`; 0 vulnerabilities observed (DB 2026-12-04) |
+| OASIS SARIF | v2.1.0 format (`https://json.schemastore.org/sarif-2.1.0.json`) | OASIS spec | Interoperable security report output | Implemented directly in stdlib Go (`internal/report/sarif.go`) |
+
+No database, broker, container daemon, JS framework, browser download, LLM runtime, or cloud account is required. Trusted dependency preparation downloads exact checksum-verified Go modules (`go.sum`); analysis itself runs strictly offline (`GOPROXY=off`, `GOSUMDB=off`, and Linux `unshare -r -n` network namespace).

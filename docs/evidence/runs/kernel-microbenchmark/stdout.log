@@ -1,0 +1,17 @@
+python3 scripts/bootstrap.py
+go version go1.23.2 linux/amd64
+Release target: go1.27.4
+No tools downloaded; no services started. Use make targets for bounded local paths.
+go test ./internal/flow -run '^$' -bench BenchmarkChain -benchmem -count=5
+goos: linux
+goarch: amd64
+pkg: github.com/C-X1an/taintloom/internal/flow
+cpu: AMD EPYC 9V74 80-Core Processor                
+BenchmarkChain-2   	  904707	      1274 ns/op	    1720 B/op	      12 allocs/op
+BenchmarkChain-2   	  960519	      1216 ns/op	    1720 B/op	      12 allocs/op
+BenchmarkChain-2   	  938210	      1279 ns/op	    1720 B/op	      12 allocs/op
+BenchmarkChain-2   	  995394	      1234 ns/op	    1720 B/op	      12 allocs/op
+BenchmarkChain-2   	  927280	      1222 ns/op	    1720 B/op	      12 allocs/op
+PASS
+ok  	github.com/C-X1an/taintloom/internal/flow	6.955s
+Kernel microbenchmark only; full cold/warm scale targets NOT YET MEASURED.

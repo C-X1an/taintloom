@@ -1,0 +1,4 @@
+=== RUN   TestSinkCategory
+--- PASS: TestSinkCategory (0.00s)
+PASS
+ok  	github.com/C-X1an/taintloom/internal/flow	0.002s

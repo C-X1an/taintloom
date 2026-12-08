@@ -1,0 +1,198 @@
+package report
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/C-X1an/taintloom/internal/frontend"
+	"github.com/C-X1an/taintloom/internal/summary"
+)
+
+func syntheticHostileReport() SourceReport {
+	return SourceReport{
+		Version:         1,
+		AnalyzerVersion: "0.1.0",
+		ModulePath:      `example.org/<script>alert(1)</script>`,
+		SnapshotSHA256:  strings.Repeat("a", 64),
+		PolicySHA256:    strings.Repeat("b", 64),
+		EnvIdentity:     strings.Repeat("c", 64),
+		Toolchain: frontend.ToolchainInfo{
+			GoVersion:     "go1.27.4",
+			XToolsVersion: "v0.53.0",
+			GOOS:          "linux",
+			GOARCH:        "amd64",
+			BuildTags:     []string{},
+			Isolation:     "linux_netns",
+		},
+		Coverage:   "INCOMPLETE",
+		Disclaimer: DisclaimerFor("INCOMPLETE"),
+		Reasons:    []string{"unsupported:reflection"},
+		Diagnostics: []frontend.Diagnostic{{
+			Code:     "unsupported:reflection",
+			Message:  `hostile "><img src=x onerror=alert(1)>`,
+			Function: `pkg.<script>evil()</script>`,
+			File:     `javascript:alert(1)`,
+			Line:     10,
+			Col:      2,
+		}},
+		Findings: []summary.SourceFinding{{
+			ID:       "TL-0123456789abcdef",
+			RuleID:   "taintloom/untrusted",
+			Category: "untrusted",
+			Source: summary.Endpoint{
+				Symbol:   `example.org/in.Read<script>`,
+				Function: `example.org/app.Main`,
+				File:     `../etc/passwd`,
+				Line:     12,
+				Col:      5,
+			},
+			Sink: summary.Endpoint{
+				Symbol:   `example.org/out.Exec' onmouseover='alert(1)`,
+				Function: `example.org/app.Main`,
+				File:     `cmd/app/main.go`,
+				Line:     24,
+				Col:      3,
+			},
+			Witness: []summary.WitnessStep{
+				{Function: "example.org/app.Main", File: "cmd/app/main.go", Line: 12, Col: 5, Kind: "source", Detail: "<svg onload=alert(1)>"},
+				{Function: "example.org/app.Main", File: "cmd/app/main.go", Line: 24, Col: 3, Kind: "sink", Detail: "exec"},
+			},
+		}},
+		Stats:  summary.Stats{Files: 2, Packages: 1, Functions: 3, Work: 42},
+		Limits: LimitsInfo{MaxWork: 1000000, MaxOutputBytes: MaxOutputBytes, DeadlineSec: 60, MaxFiles: 10000, MaxBytes: 100 << 20},
+	}
+}
+
+// AC-018: Hostile XSS strings escaped in HTML, INCOMPLETE visible, SARIF v2.1.0 valid with safe URIs.
+func TestHostileStringsHTMLAndSARIFAC018(t *testing.T) {
+	rep := syntheticHostileReport()
+
+	htmlBytes, _, err := RenderHTML(rep, MaxOutputBytes)
+	if err != nil {
+		t.Fatalf("RenderHTML failed: %v", err)
+	}
+	hs := string(htmlBytes)
+	// Verify raw hostile markup was HTML-escaped and never emitted as live tags/attributes.
+	for _, forbidden := range []string{"<script", "<img", "<svg", "<iframe", "javascript:alert"} {
+		if strings.Contains(strings.ToLower(hs), forbidden) {
+			t.Fatalf("XSS FAILURE: unescaped %q found in HTML", forbidden)
+		}
+	}
+	// Parse every HTML tag in the rendered output and verify zero inline event-handler
+	// attributes (on*) and zero external/javascript URLs on any attribute.
+	for rest := hs; ; {
+		start := strings.IndexByte(rest, '<')
+		if start < 0 {
+			break
+		}
+		rest = rest[start+1:]
+		end := strings.IndexByte(rest, '>')
+		if end < 0 {
+			t.Fatal("malformed unclosed HTML tag")
+		}
+		tag := strings.ToLower(rest[:end])
+		rest = rest[end+1:]
+		if strings.HasPrefix(tag, "!") || strings.HasPrefix(tag, "/") {
+			continue
+		}
+		// Reject any event handler attribute or javascript: URI inside any live HTML tag.
+		if strings.Contains(tag, " on") || strings.Contains(tag, "\ton") || strings.Contains(tag, "javascript:") || strings.Contains(tag, "http://") || strings.Contains(tag, "https://") {
+			t.Fatalf("XSS/EXTERNAL FAILURE in live HTML tag <%s>", tag)
+		}
+	}
+	if !strings.Contains(hs, "INCOMPLETE") || !strings.Contains(hs, "Content-Security-Policy") {
+		t.Fatal("HTML missing INCOMPLETE visibility or CSP header")
+	}
+
+	sarifBytes, _, err := RenderSARIF(rep, MaxOutputBytes)
+	if err != nil {
+		t.Fatalf("RenderSARIF failed: %v", err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(sarifBytes, &parsed); err != nil {
+		t.Fatalf("SARIF invalid JSON: %v", err)
+	}
+	if parsed["version"] != "2.1.0" {
+		t.Fatalf("expected SARIF 2.1.0, got %v", parsed["version"])
+	}
+	runs := parsed["runs"].([]any)
+	run0 := runs[0].(map[string]any)
+	props := run0["properties"].(map[string]any)
+	if props["coverage"] != "INCOMPLETE" {
+		t.Fatalf("SARIF properties missing INCOMPLETE: %+v", props)
+	}
+	inv := run0["invocations"].([]any)[0].(map[string]any)
+	notifs := inv["toolExecutionNotifications"].([]any)
+	if len(notifs) < 2 {
+		t.Fatalf("SARIF missing toolExecutionNotifications for INCOMPLETE: %+v", notifs)
+	}
+	// Verify unsafe URIs (../etc/passwd, javascript:alert(1)) were sanitized.
+	if bytes.Contains(sarifBytes, []byte("../etc/passwd")) || bytes.Contains(sarifBytes, []byte("javascript:")) {
+		t.Fatalf("SARIF leaked unsafe artifact URI: %s", string(sarifBytes))
+	}
+}
+
+// AC-027: Deterministic output byte cap across JSON, SARIF, and HTML.
+func TestOutputByteCapDeterministicAC027(t *testing.T) {
+	rep := syntheticHostileReport()
+	rep.Coverage = "COMPLETE"
+	rep.Reasons = []string{}
+	rep.Diagnostics = []frontend.Diagnostic{}
+	rep.Findings = nil
+	for i := 0; i < 150; i++ {
+		rep.Findings = append(rep.Findings, summary.SourceFinding{
+			ID:       fmt.Sprintf("TL-%016d", i),
+			RuleID:   "taintloom/untrusted",
+			Category: "untrusted",
+			Source:   summary.Endpoint{Symbol: "example.org/p.Read", Function: "main", File: "main.go", Line: i + 1, Col: 1},
+			Sink:     summary.Endpoint{Symbol: "example.org/p.Exec", Function: "main", File: "main.go", Line: i + 200, Col: 1},
+			Witness: []summary.WitnessStep{
+				{Function: "main", File: "main.go", Line: i + 1, Col: 1, Kind: "source", Detail: strings.Repeat("s", 80)},
+				{Function: "main", File: "main.go", Line: i + 200, Col: 1, Kind: "sink", Detail: strings.Repeat("k", 80)},
+			},
+		})
+	}
+
+	const capLimit = 8192
+	for _, tc := range []struct {
+		name string
+		fn   func(SourceReport, int) ([]byte, SourceReport, error)
+		json bool
+	}{
+		{"json", RenderJSON, true},
+		{"sarif", RenderSARIF, true},
+		{"html", RenderHTML, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b1, r1, err := tc.fn(rep, capLimit)
+			if err != nil {
+				t.Fatalf("render failed: %v", err)
+			}
+			if len(b1) > capLimit {
+				t.Fatalf("output %d exceeded cap %d", len(b1), capLimit)
+			}
+			if r1.Coverage != "INCOMPLETE" {
+				t.Fatalf("expected INCOMPLETE after cap, got %s", r1.Coverage)
+			}
+			hasBudget := false
+			for _, rs := range r1.Reasons {
+				if rs == "output_budget" {
+					hasBudget = true
+				}
+			}
+			if !hasBudget {
+				t.Fatalf("expected output_budget in reasons, got %v", r1.Reasons)
+			}
+			if tc.json && !json.Valid(b1) {
+				t.Fatal("capped output is not valid JSON")
+			}
+			b2, _, err := tc.fn(rep, capLimit)
+			if err != nil || !bytes.Equal(b1, b2) {
+				t.Fatal("capped output is non-deterministic")
+			}
+		})
+	}
+}
