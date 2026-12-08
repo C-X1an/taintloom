@@ -130,23 +130,34 @@ func XToolsVersion() string {
 	return "unknown"
 }
 
-// ProbeLinuxNetNS tests whether unprivileged Linux network namespace isolation works.
-func ProbeLinuxNetNS(ctx context.Context) (string, error) {
+// ProbeLinuxNetNS tests whether unprivileged Linux network namespace isolation works
+// via unshare or Bubblewrap (which is permitted under Ubuntu 24.04 AppArmor without
+// weakening kernel userns restrictions). Returns (mode, binaryPath, error).
+func ProbeLinuxNetNS(ctx context.Context) (string, string, error) {
 	if runtime.GOOS != "linux" {
-		return "", fmt.Errorf("%w: non-linux OS %s", ErrIsolationUnavailable, runtime.GOOS)
+		return "", "", fmt.Errorf("%w: non-linux OS %s", ErrIsolationUnavailable, runtime.GOOS)
 	}
-	unsharePath, err := exec.LookPath("unshare")
-	if err != nil {
-		return "", fmt.Errorf("%w: unshare binary missing", ErrIsolationUnavailable)
+	if unsharePath, err := exec.LookPath("unshare"); err == nil {
+		pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		cmd := exec.CommandContext(pctx, unsharePath, "-r", "-n", "true")
+		cmd.Env = []string{"PATH=/usr/bin:/bin"}
+		runErr := cmd.Run()
+		cancel()
+		if runErr == nil {
+			return "linux_netns", unsharePath, nil
+		}
 	}
-	pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(pctx, unsharePath, "-r", "-n", "true")
-	cmd.Env = []string{"PATH=/usr/bin:/bin"}
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("%w: %v", ErrIsolationUnavailable, err)
+	if bwrapPath, err := exec.LookPath("bwrap"); err == nil {
+		pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		cmd := exec.CommandContext(pctx, bwrapPath, "--unshare-net", "--dev-bind", "/", "/", "--", "true")
+		cmd.Env = []string{"PATH=/usr/bin:/bin"}
+		runErr := cmd.Run()
+		cancel()
+		if runErr == nil {
+			return "linux_netns_bwrap", bwrapPath, nil
+		}
 	}
-	return unsharePath, nil
+	return "", "", fmt.Errorf("%w: neither unshare -r -n nor bwrap --unshare-net succeeded", ErrIsolationUnavailable)
 }
 
 // Load parses and type-checks the snapshotted Go module offline using a strict
@@ -215,9 +226,8 @@ func Load(ctx context.Context, snap *Snapshot, opts LoadOptions) (*LoadedPackage
 	}
 
 	// Enforce OS network namespace boundary (SEC-001 / AC-016).
-	isolationMode := "linux_netns"
+	isolationMode, isoBin, isoErr := ProbeLinuxNetNS(ctx)
 	execPathDir := filepath.Dir(goBin)
-	unshareBin, isoErr := ProbeLinuxNetNS(ctx)
 	if isoErr != nil {
 		if !opts.AllowUnisolated {
 			return nil, isoErr
@@ -225,8 +235,8 @@ func Load(ctx context.Context, snap *Snapshot, opts LoadOptions) (*LoadedPackage
 		isolationMode = "env_scrub_only_unisolated"
 	} else {
 		// Create a minimal trusted shim directory containing ONLY "go", wrapped in
-		// unshare -r -n so go list executes in an empty kernel network namespace.
-		if strings.ContainsAny(goBin, "'\n\r\x00") || strings.ContainsAny(unshareBin, "'\n\r\x00") {
+		// an isolated Linux kernel network namespace (unshare -r -n or bwrap --unshare-net).
+		if strings.ContainsAny(goBin, "'\n\r\x00") || strings.ContainsAny(isoBin, "'\n\r\x00") {
 			return nil, errors.New("unsafe characters in toolchain path")
 		}
 		shimDir := filepath.Join(runTmp, "shim")
@@ -234,7 +244,12 @@ func Load(ctx context.Context, snap *Snapshot, opts LoadOptions) (*LoadedPackage
 			return nil, err
 		}
 		shimPath := filepath.Join(shimDir, "go")
-		shimBody := fmt.Sprintf("#!/bin/sh\nexec '%s' -r -n -- '%s' \"$@\"\n", unshareBin, goBin)
+		var shimBody string
+		if isolationMode == "linux_netns_bwrap" {
+			shimBody = fmt.Sprintf("#!/bin/sh\nexec '%s' --unshare-net --dev-bind / / -- '%s' \"$@\"\n", isoBin, goBin)
+		} else {
+			shimBody = fmt.Sprintf("#!/bin/sh\nexec '%s' -r -n -- '%s' \"$@\"\n", isoBin, goBin)
+		}
 		if err := os.WriteFile(shimPath, []byte(shimBody), 0700); err != nil {
 			return nil, err
 		}

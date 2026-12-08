@@ -52,7 +52,7 @@ func main() {
 	if err != nil {
 		t.Fatalf("load failed: %v", err)
 	}
-	if loaded.Toolchain.Isolation != "linux_netns" {
+	if !strings.HasPrefix(loaded.Toolchain.Isolation, "linux_netns") {
 		t.Fatalf("expected linux_netns isolation, got %s", loaded.Toolchain.Isolation)
 	}
 	lp, err := Lower(loaded)

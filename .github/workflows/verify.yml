@@ -21,6 +21,12 @@ jobs:
         with:
           go-version-file: .go-version
           cache: false
+      - name: Ensure Bubblewrap netns sandbox available under Ubuntu AppArmor
+        run: |
+          if ! unshare -r -n true 2>/dev/null && ! command -v bwrap >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          unshare -r -n true 2>/dev/null || bwrap --unshare-net --dev-bind / / -- true
       - name: Trusted offline dependency preparation
         run: |
           mkdir -p .work/cache/go-mod .work/cache/go-build .work/tmp .work/bin
