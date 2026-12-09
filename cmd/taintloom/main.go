@@ -92,6 +92,9 @@ func runAnalyzeIR(ctx context.Context, args []string, out, errOut io.Writer) int
 	}
 	raw, capped, err := flow.CapJSON(result, *maxOut)
 	if err != nil {
+		if errors.Is(err, flow.ErrOutputBudgetTooSmall) {
+			return reject(errOut, "invalid_argument", err.Error())
+		}
 		return reject(errOut, "write_failed", "cannot encode result")
 	}
 	if _, err = out.Write(raw); err != nil {
@@ -173,25 +176,6 @@ func runAnalyzeSource(ctx context.Context, args []string, out, errOut io.Writer)
 		}
 	}
 
-	loaded, err := frontend.Load(runCtx, snap, frontend.LoadOptions{
-		BuildTags:       tags,
-		GoCacheDir:      *goCache,
-		GoModCacheDir:   *goModCache,
-		TmpDir:          os.TempDir(),
-		AllowUnisolated: *allowUnisolated,
-	})
-	if err != nil {
-		if errors.Is(err, frontend.ErrIsolationUnavailable) {
-			return reject(errOut, "unsupported_environment", err.Error())
-		}
-		return reject(errOut, "load_failed", err.Error())
-	}
-
-	lp, err := frontend.Lower(loaded)
-	if err != nil {
-		return reject(errOut, "load_failed", err.Error())
-	}
-
 	var store *incremental.Store
 	if !*noCache && *cacheDir != "" {
 		st, err := incremental.Open(*cacheDir, *rootDir, incremental.DefaultMaxBytes)
@@ -207,8 +191,17 @@ func runAnalyzeSource(ctx context.Context, args []string, out, errOut io.Writer)
 		}
 	}
 
-	rr, err := incremental.AnalyzeIncremental(runCtx, lp, pol, *maxWork, store)
+	lp, rr, err := incremental.AnalyzeSnapshot(runCtx, snap, frontend.LoadOptions{
+		BuildTags:       tags,
+		GoCacheDir:      *goCache,
+		GoModCacheDir:   *goModCache,
+		TmpDir:          os.TempDir(),
+		AllowUnisolated: *allowUnisolated,
+	}, pol, *maxWork, store)
 	if err != nil {
+		if errors.Is(err, frontend.ErrIsolationUnavailable) {
+			return reject(errOut, "unsupported_environment", err.Error())
+		}
 		return reject(errOut, "load_failed", err.Error())
 	}
 
@@ -231,6 +224,9 @@ func runAnalyzeSource(ctx context.Context, args []string, out, errOut io.Writer)
 		rendered, finalRep, err = report.RenderHTML(rep, *maxOut)
 	}
 	if err != nil {
+		if errors.Is(err, report.ErrOutputBudgetTooSmall) {
+			return reject(errOut, "invalid_argument", err.Error())
+		}
 		return reject(errOut, "write_failed", "cannot render report")
 	}
 
@@ -270,6 +266,10 @@ func runExplain(args []string, out, errOut io.Writer) int {
 		return reject(errOut, "read_failed", "cannot open report file")
 	}
 	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		return reject(errOut, "read_failed", "report must be a regular file")
+	}
 	data, err := io.ReadAll(io.LimitReader(f, report.MaxOutputBytes+1))
 	if err != nil || len(data) > report.MaxOutputBytes {
 		return reject(errOut, "read_failed", "report exceeds byte limit")
@@ -330,13 +330,19 @@ func validateOutputPath(outPath, rootDir string) error {
 	if err != nil {
 		return err
 	}
+	resolvedOut, err := resolveOutputAncestors(absOut)
+	if err != nil {
+		return err
+	}
 	absRoot, err := filepath.Abs(rootDir)
 	if err == nil {
 		if evalRoot, err := filepath.EvalSymlinks(absRoot); err == nil {
 			absRoot = evalRoot
 		}
-		if rel, err := filepath.Rel(absRoot, absOut); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-			return errors.New("refusing to write report output inside analyzed source root")
+		for _, cand := range []string{absOut, resolvedOut} {
+			if rel, err := filepath.Rel(absRoot, cand); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+				return errors.New("refusing to write report output inside analyzed source root")
+			}
 		}
 	}
 	if info, err := os.Lstat(absOut); err == nil {
@@ -349,6 +355,29 @@ func validateOutputPath(outPath, rootDir string) error {
 		return errors.New("refusing to write output under symlink directory")
 	}
 	return nil
+}
+
+func resolveOutputAncestors(absPath string) (string, error) {
+	cur := filepath.Clean(absPath)
+	var tail []string
+	for {
+		if _, err := os.Lstat(cur); err == nil {
+			resolved, err := filepath.EvalSymlinks(cur)
+			if err != nil {
+				return "", err
+			}
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			return resolved, nil
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return absPath, nil
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
 }
 
 func atomicWriteFile(dstPath string, data []byte) error {

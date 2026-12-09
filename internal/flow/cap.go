@@ -2,8 +2,12 @@ package flow
 
 import (
 	"encoding/json"
+	"errors"
 	"sort"
 )
+
+// ErrOutputBudgetTooSmall is returned when maxBytes is smaller than the minimal valid JSON envelope.
+var ErrOutputBudgetTooSmall = errors.New("max-output-bytes is smaller than minimal valid report envelope")
 
 // MaxOutputBytes is the deterministic hard output ceiling (16 MiB, AC-027).
 const MaxOutputBytes = 16 << 20
@@ -109,7 +113,13 @@ func CapJSON(r Result, maxBytes int) ([]byte, Result, error) {
 	}
 	r.Reasons = []string{"output_budget"}
 	b, err = marshalLine(r)
-	return b, r, err
+	if err != nil {
+		return nil, r, err
+	}
+	if len(b) > maxBytes {
+		return nil, r, ErrOutputBudgetTooSmall
+	}
+	return b, r, nil
 }
 
 func marshalLine(r Result) ([]byte, error) {

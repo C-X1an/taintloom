@@ -26,14 +26,14 @@ jobs:
           if ! unshare -r -n true 2>/dev/null && ! command -v bwrap >/dev/null 2>&1; then
             sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap
           fi
-          unshare -r -n true 2>/dev/null || bwrap --unshare-net --dev-bind / / -- true
+          unshare -r -n true 2>/dev/null || bwrap --unshare-net --ro-bind / / --dev /dev --proc /proc -- true
       - name: Trusted offline dependency preparation
         run: |
           mkdir -p .work/cache/go-mod .work/cache/go-build .work/tmp .work/bin
           GOTOOLCHAIN=local GOMODCACHE="$PWD/.work/cache/go-mod" GOPROXY=https://proxy.golang.org,direct GOSUMDB=sum.golang.org go mod download
       - name: Toolchain and kernel gates (incl. race detector and 5,096-graph oracle)
         run: make toolchain-check verify-kernel
-      - name: Full Go source acceptance, eval corpus, demos, fuzz, 9 mutants, public audit
+      - name: Full Go source acceptance, eval corpus, demos, fuzz, 10 mutants, public audit
         run: make acceptance-full fuzz mutation security-local demo demo-source
       - name: Clean public-only checkout reproduction
         run: make clean-verify

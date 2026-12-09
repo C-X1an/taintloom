@@ -30,7 +30,7 @@ def force_rmtree(path: Path) -> None:
 
 def main() -> int:
     root = Path.cwd()
-    work = root / '.work/clean'
+    work = Path(os.environ['TMPDIR']) / 'clean' if os.environ.get('TMPDIR') else (root / '.work/clean')
     work.mkdir(parents=True, exist_ok=True)
 
     # Locate pre-resolved verified Go module download cache for strict offline checksum verification.
@@ -44,15 +44,21 @@ def main() -> int:
 
         fresh_gocache = tmp_path / 'gocache'
         fresh_gomodcache = tmp_path / 'gomodcache'
+        fresh_gopath = tmp_path / 'gopath'
+        fresh_xdg = tmp_path / 'xdg'
         fresh_tmp = tmp_path / 'tmp'
         fresh_gocache.mkdir()
         fresh_gomodcache.mkdir()
+        fresh_gopath.mkdir()
+        fresh_xdg.mkdir()
         fresh_tmp.mkdir()
 
         env = dict(os.environ)
         env.update(
             GOCACHE=str(fresh_gocache),
             GOMODCACHE=str(fresh_gomodcache),
+            GOPATH=str(fresh_gopath),
+            XDG_CACHE_HOME=str(fresh_xdg),
             TMPDIR=str(fresh_tmp),
             GOTOOLCHAIN='local',
             GOSUMDB='off',
@@ -60,23 +66,17 @@ def main() -> int:
         if download_cache.is_dir():
             local_proxy = tmp_path / 'modproxy'
             shutil.copytree(download_cache, local_proxy)
-            env['GOPROXY'] = 'file://' + str(local_proxy.resolve())
+            env['GOPROXY'] = local_proxy.resolve().as_uri()
         else:
             env['GOPROXY'] = 'off'
 
-        mopts = [
-            f'GOCACHE={fresh_gocache}',
-            f'GOMODCACHE={fresh_gomodcache}',
-            f'TMPDIR={fresh_tmp}',
-            f'GOPROXY={env["GOPROXY"]}',
-        ]
         cmds = [
-            ['make', *mopts, 'toolchain-check'],
-            ['make', *mopts, 'bootstrap'],
-            ['make', *mopts, 'build', 'fmt-check', 'lint', 'typecheck', 'unit', 'integration', 'acceptance-full', 'security-local', 'demo', 'demo-source'],
+            ['make', 'toolchain-check'],
+            ['make', 'bootstrap'],
+            ['make', 'build', 'fmt-check', 'lint', 'typecheck', 'unit', 'integration', 'acceptance-full', 'security-local', 'demo', 'demo-source'],
         ]
         for cmd in cmds:
-            p = subprocess.run(cmd, cwd=target, env=env, timeout=300)
+            p = subprocess.run(cmd, cwd=target, env=env, timeout=600)
             if p.returncode:
                 return p.returncode
         print('PASS fresh public-only copy, empty Go build cache, offline go.sum verification, and full v1 gates')

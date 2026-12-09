@@ -11,6 +11,6 @@
 | `actions/checkout` | `3d3c42e5aac5ba805825da76410c181273ba90b1` (v7) | MIT | CI checkout | Read-only token, `persist-credentials: false` |
 | `actions/setup-go` | `d8cbb8045d7f43706b9177cceb36c1f91a6644d5` (v7) | MIT | Pin Go 1.27.4 in CI | `cache: false` for clean reproducibility |
 | `govulncheck` | `v1.10.0` (installed into owned tool dir / CI) | Go BSD-style | Vulnerability scan of built Go packages | Run via `make security-online`; 0 vulnerabilities observed (DB 2026-12-04) |
-| OASIS SARIF | v2.1.0 format (`https://json.schemastore.org/sarif-2.1.0.json`) | OASIS spec | Interoperable security report output | Implemented directly in stdlib Go (`internal/report/sarif.go`) |
+| OASIS SARIF v2.1.0 JSON Schema | Unmodified `spec/sarif-schema-2.1.0.json` (`https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json`, SHA-256 `c3b4bb2d6093897483348925aaa73af03b3e3f4bd4ca38cef26dcb4212a2682e`) | OASIS Open IPR Policy (Copyright © OASIS Open 2020–2023; unmodified redistribution permitted with notice; see `NOTICE`) | Offline schema validation of emitted SARIF v2.1.0 reports via stdlib Python (`scripts/validate_sarif.py`) | Pinned SHA-256 verified on every run; zero runtime/network dependency |
 
 No database, broker, container daemon, JS framework, browser download, LLM runtime, or cloud account is required. Trusted dependency preparation downloads exact checksum-verified Go modules (`go.sum`); analysis itself runs strictly offline (`GOPROXY=off`, `GOSUMDB=off`, and Linux `unshare -r -n` network namespace).

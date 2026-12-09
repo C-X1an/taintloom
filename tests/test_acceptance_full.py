@@ -96,6 +96,37 @@ class FullSourceAcceptance(unittest.TestCase):
         self.assertIn("Content-Security-Policy", html_doc)
         self.assertNotIn("<script", html_doc.lower())
 
+        # Validate demo SARIF, incomplete 0-finding SARIF, and spaces-in-filename SARIF
+        # against the SHA-256-pinned official OASIS SARIF v2.1.0 JSON Schema (API_SPEC.md / AC-018).
+        with tempfile.TemporaryDirectory(dir=".work/tmp") as td:
+            td_path = Path(td)
+            inc_mod = td_path / "incmod"
+            inc_mod.mkdir()
+            (inc_mod / "go.mod").write_text("module example.org/incmod\n\ngo 1.26.0\n")
+            (inc_mod / "file with space.go").write_text(
+                'package main\nimport "reflect"\nfunc main() { _ = reflect.TypeOf("x") }\n'
+            )
+            inc_sarif = td_path / "inc.sarif"
+            pi = self.run_cli([
+                "analyze",
+                "--root", str(inc_mod),
+                "--policy", "examples/agent_tool_policy.json",
+                "--no-cache",
+                "--format", "sarif",
+                "--output", str(inc_sarif),
+            ])
+            self.assertEqual(pi.returncode, 3, pi.stderr)
+            self.assertIn("file%20with%20space.go", inc_sarif.read_text())
+            pv = subprocess.run(
+                ["python3", "scripts/validate_sarif.py", ".work/demo-source.sarif", str(inc_sarif)],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            self.assertEqual(pv.returncode, 0, pv.stdout + pv.stderr)
+            vres = json.loads(pv.stdout)
+            self.assertEqual(vres["status"], "PASS")
+
     def test_ac027_cli_output_byte_cap(self):
         p = self.run_cli([
             "analyze",

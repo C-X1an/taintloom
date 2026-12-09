@@ -82,25 +82,7 @@ func Lower(loaded *LoadedPackages) (*LoweredProgram, error) {
 		return pkgPath == modPath || strings.HasPrefix(pkgPath, modPath+"/")
 	}
 
-	// Collect all in-module functions (package funcs, methods, init, closures).
-	var allModFns []*ssa.Function
-	visited := map[*ssa.Function]bool{}
-	var collectFn func(fn *ssa.Function)
-	collectFn = func(fn *ssa.Function) {
-		if fn == nil || visited[fn] {
-			return
-		}
-		visited[fn] = true
-		if fn.Pkg != nil && fn.Pkg.Pkg != nil && !isModPkg(fn.Pkg.Pkg.Path()) {
-			return
-		}
-		allModFns = append(allModFns, fn)
-		for _, anon := range fn.AnonFuncs {
-			collectFn(anon)
-		}
-	}
-
-	// Check package imports for unsupported packages (reflect, unsafe) and collect functions.
+	// Check package imports for unsupported packages (reflect, unsafe) and count module packages.
 	modPkgCount := 0
 	for _, sp := range ssaPkgs {
 		if sp == nil || sp.Pkg == nil || !isModPkg(sp.Pkg.Path()) {
@@ -123,25 +105,78 @@ func Lower(loaded *LoadedPackages) (*LoweredProgram, error) {
 				})
 			}
 		}
-		for _, mem := range sp.Members {
-			switch m := mem.(type) {
-			case *ssa.Function:
-				collectFn(m)
-			case *ssa.Type:
-				for _, mset := range []*types.MethodSet{
-					prog.MethodSets.MethodSet(m.Type()),
-					prog.MethodSets.MethodSet(types.NewPointer(m.Type())),
-				} {
-					for i := 0; i < mset.Len(); i++ {
-						if mf := prog.MethodValue(mset.At(i)); mf != nil {
-							collectFn(mf)
-						}
-					}
+	}
+	lp.PackageCount = modPkgCount
+
+	// Collect ALL in-module functions via ssautil.AllFunctions(prog): package funcs,
+	// methods, init, closures, instantiated generic functions/methods, and synthetic
+	// $bound/$thunk/promoted method wrappers belonging to the target module.
+	// Uninstantiated generic templates (TypeParams > 0 && Origin == nil && Blocks == nil)
+	// are excluded so they are not misreported as bodyless assembly externs.
+	isModFunc := func(fn *ssa.Function) bool {
+		if fn == nil {
+			return false
+		}
+		if fn.TypeParams().Len() > 0 && fn.Origin() == nil && fn.Blocks == nil {
+			return false
+		}
+		if fn.Pkg != nil && fn.Pkg.Pkg != nil && isModPkg(fn.Pkg.Pkg.Path()) {
+			return true
+		}
+		if fn.Origin() != nil && fn.Origin().Pkg != nil && fn.Origin().Pkg.Pkg != nil && isModPkg(fn.Origin().Pkg.Pkg.Path()) {
+			return true
+		}
+		if fn.Parent() != nil && fn.Parent().Pkg != nil && fn.Parent().Pkg.Pkg != nil && isModPkg(fn.Parent().Pkg.Pkg.Path()) {
+			return true
+		}
+		if fn.Object() != nil && fn.Object().Pkg() != nil && isModPkg(fn.Object().Pkg().Path()) {
+			return true
+		}
+		if fn.Synthetic != "" {
+			if fn.Signature != nil && fn.Signature.Recv() != nil {
+				if p := namedTypePkgPath(fn.Signature.Recv().Type()); p != "" && isModPkg(p) {
+					return true
+				}
+			}
+			for _, fv := range fn.FreeVars {
+				if p := namedTypePkgPath(fv.Type()); p != "" && isModPkg(p) {
+					return true
+				}
+			}
+			if fn.Signature != nil && fn.Signature.Params().Len() > 0 {
+				if p := namedTypePkgPath(fn.Signature.Params().At(0).Type()); p != "" && isModPkg(p) {
+					return true
 				}
 			}
 		}
+		return false
 	}
-	lp.PackageCount = modPkgCount
+
+	var allModFns []*ssa.Function
+	visited := map[*ssa.Function]bool{}
+	for fn := range ssautil.AllFunctions(prog) {
+		if !visited[fn] && isModFunc(fn) {
+			visited[fn] = true
+			allModFns = append(allModFns, fn)
+		}
+	}
+	// Also ensure any bodyless in-module declarations (e.g. assembly externs) in sp.Members
+	// are included even if unreachable from AllFunctions.
+	for _, sp := range ssaPkgs {
+		if sp == nil || sp.Pkg == nil || !isModPkg(sp.Pkg.Path()) {
+			continue
+		}
+		for _, mem := range sp.Members {
+			if fn, ok := mem.(*ssa.Function); ok && !visited[fn] && isModFunc(fn) {
+				visited[fn] = true
+				allModFns = append(allModFns, fn)
+			}
+		}
+	}
+	// Sort deterministically so function lowering and RTA roots never depend on map order.
+	sort.Slice(allModFns, func(i, j int) bool {
+		return CanonicalSSAFunc(allModFns[i]) < CanonicalSSAFunc(allModFns[j])
+	})
 
 	// Build RTA callgraph rooted at all non-abstract in-module functions so both
 	// binaries and library modules get bounded concrete-type resolution.
@@ -391,6 +426,11 @@ func (lp *LoweredProgram) recordCallCallees(call ssa.CallInstruction, callees ma
 
 func (lp *LoweredProgram) checkSpecialCallee(fu *FuncUnit, cc *ssa.CallCommon, span Span) {
 	if sc := cc.StaticCallee(); sc != nil && sc.Pkg != nil && sc.Pkg.Pkg != nil {
+		// Synthetic package init calling imported stdlib package init (e.g. reflect.init)
+		// has no user call site and is already covered by package import diagnostics.
+		if fu.Fn.Synthetic != "" && sc.Name() == "init" {
+			return
+		}
 		switch sc.Pkg.Pkg.Path() {
 		case "reflect":
 			fu.Diagnostics = append(fu.Diagnostics, Diagnostic{
@@ -435,9 +475,34 @@ func CanonicalSSAFunc(fn *ssa.Function) string {
 	return raw
 }
 
+func namedTypePkgPath(t types.Type) string {
+	for t != nil {
+		switch u := t.(type) {
+		case *types.Named:
+			if u.Obj() != nil && u.Obj().Pkg() != nil {
+				return u.Obj().Pkg().Path()
+			}
+			return ""
+		case *types.Pointer:
+			t = u.Elem()
+		case *types.Alias:
+			t = types.Unalias(u)
+		default:
+			return ""
+		}
+	}
+	return ""
+}
+
 func hashFuncBody(lp *LoweredProgram, fu *FuncUnit) string {
 	h := sha256.New()
 	fmt.Fprintf(h, "id=%s\nspan=%s:%d:%d\nsig=%v\n", fu.ID, fu.Span.File, fu.Span.Line, fu.Span.Col, fu.Fn.Signature)
+	for _, p := range fu.Fn.Params {
+		fmt.Fprintf(h, "param=%s:%v\n", p.Name(), p.Type())
+	}
+	for _, fv := range fu.Fn.FreeVars {
+		fmt.Fprintf(h, "freevar=%s:%v\n", fv.Name(), fv.Type())
+	}
 	for _, c := range fu.DirectCallees {
 		fmt.Fprintf(h, "callee=%s\n", c)
 	}
@@ -460,21 +525,31 @@ func hashFuncBody(lp *LoweredProgram, fu *FuncUnit) string {
 
 func hashSyntheticInitGlobals(lp *LoweredProgram, fu *FuncUnit) string {
 	var parts []string
-	for _, blk := range fu.Fn.Blocks {
+	for bi, blk := range fu.Fn.Blocks {
 		for _, ins := range blk.Instrs {
 			switch x := ins.(type) {
 			case *ssa.Call:
+				// Ignore synthetic importedPkg.init() calls (each in-module package's
+				// own init/init#* is independently hashed into GlobalsInitHash).
 				if sc := x.Common().StaticCallee(); sc != nil && sc.Name() == "init" {
 					continue
 				}
-				parts = append(parts, ins.String())
 			case *ssa.Store:
-				// Ignore the synthetic init$guard boolean store.
 				if g, ok := x.Addr.(*ssa.Global); ok && g.Name() == "init$guard" {
 					continue
 				}
-				parts = append(parts, ins.String())
+			case *ssa.UnOp:
+				if g, ok := x.X.(*ssa.Global); ok && g.Name() == "init$guard" {
+					continue
+				}
+			case *ssa.If, *ssa.Jump, *ssa.Return:
+				continue
 			}
+			var valName string
+			if v, ok := ins.(ssa.Value); ok {
+				valName = v.Name() + " = "
+			}
+			parts = append(parts, fmt.Sprintf("B%d:%s%s", bi, valName, ins.String()))
 		}
 	}
 	if len(parts) == 0 {

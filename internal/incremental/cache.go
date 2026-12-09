@@ -108,7 +108,16 @@ type IndexEntry struct {
 type CacheIndex struct {
 	SchemaVersion int                   `json:"schema_version"`
 	EnvIdentity   string                `json:"env_identity"`
+	ManifestHash  string                `json:"manifest_hash,omitempty"`
 	Functions     map[string]IndexEntry `json:"functions"`
+}
+
+// ManifestObject is a checksummed on-disk wrapper around frontend.FrontendManifest.
+type ManifestObject struct {
+	SchemaVersion int                        `json:"schema_version"`
+	EnvIdentity   string                     `json:"env_identity"`
+	Manifest      *frontend.FrontendManifest `json:"manifest"`
+	PayloadSHA256 string                     `json:"payload_sha256"`
 }
 
 // InspectReport describes the on-disk state of a cache directory.
@@ -131,13 +140,14 @@ type CrashHook func(stage string) error
 
 // Store manages an owned, single-writer, content-addressed cache directory.
 type Store struct {
-	RootDir   string
-	V1Dir     string
-	ObjDir    string
-	TmpDir    string
-	QuarDir   string
-	MaxBytes  int64
-	CrashHook CrashHook
+	RootDir     string
+	V1Dir       string
+	ObjDir      string
+	ManifestDir string
+	TmpDir      string
+	QuarDir     string
+	MaxBytes    int64
+	CrashHook   CrashHook
 
 	lockFile *os.File
 }
@@ -152,14 +162,20 @@ func Open(cacheDir, sourceRoot string, maxBytes int64) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	resolvedCache, err := resolveWithAncestors(absCache)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrCachePathUnsafe, err)
+	}
 	if sourceRoot != "" {
 		absSrc, err := filepath.Abs(sourceRoot)
 		if err == nil {
 			if evalSrc, err := filepath.EvalSymlinks(absSrc); err == nil {
 				absSrc = evalSrc
 			}
-			// Cache must never overlap or reside inside source root (nor contain source root).
-			if pathOverlaps(absCache, absSrc) || pathOverlaps(absSrc, absCache) {
+			// Cache must never overlap or reside inside source root (nor contain source root),
+			// even when reached indirectly through an ancestor symlink (TH-003).
+			if pathOverlaps(resolvedCache, absSrc) || pathOverlaps(absSrc, resolvedCache) ||
+				pathOverlaps(absCache, absSrc) || pathOverlaps(absSrc, absCache) {
 				return nil, fmt.Errorf("%w: cache directory overlaps source root", ErrCachePathUnsafe)
 			}
 		}
@@ -174,16 +190,17 @@ func Open(cacheDir, sourceRoot string, maxBytes int64) (*Store, error) {
 		maxBytes = DefaultMaxBytes
 	}
 
-	v1 := filepath.Join(absCache, "v1")
+	v1 := filepath.Join(resolvedCache, "v1")
 	s := &Store{
-		RootDir:  absCache,
-		V1Dir:    v1,
-		ObjDir:   filepath.Join(v1, "objects"),
-		TmpDir:   filepath.Join(v1, "tmp"),
-		QuarDir:  filepath.Join(v1, "quarantine"),
-		MaxBytes: maxBytes,
+		RootDir:     resolvedCache,
+		V1Dir:       v1,
+		ObjDir:      filepath.Join(v1, "objects"),
+		ManifestDir: filepath.Join(v1, "manifests"),
+		TmpDir:      filepath.Join(v1, "tmp"),
+		QuarDir:     filepath.Join(v1, "quarantine"),
+		MaxBytes:    maxBytes,
 	}
-	for _, d := range []string{absCache, s.V1Dir, s.ObjDir, s.TmpDir, s.QuarDir} {
+	for _, d := range []string{resolvedCache, s.V1Dir, s.ObjDir, s.ManifestDir, s.TmpDir, s.QuarDir} {
 		if err := os.MkdirAll(d, 0700); err != nil {
 			return nil, err
 		}
@@ -204,7 +221,6 @@ func Open(cacheDir, sourceRoot string, maxBytes int64) (*Store, error) {
 	}
 	_ = lf.Truncate(0)
 	_, _ = fmt.Fprintf(lf, "pid=%d\n", os.Getpid())
-	_ = lf.Sync()
 	s.lockFile = lf
 
 	// Write ownership sentinel marker.
@@ -297,12 +313,120 @@ func (s *Store) LoadObject(objectHash, expectedEnv, expectedFuncID, expectedBody
 	return &obj, true
 }
 
-// PublishObject atomically writes a checksummed immutable CacheObject and returns its SHA256.
-// Callers publishing multiple objects in one batch should call SyncObjectsDir once before PublishIndex.
-func (s *Store) PublishObject(envID string, sum *summary.FuncSummary, depsOut []string) (string, error) {
+// BatchPublisher stages multiple immutable cache objects and an optional manifest
+// as bounded temp files, flushes all staged files to durable storage in a single
+// filesystem barrier (Linux syncfs with per-file fsync fallback), atomically renames
+// them into place, and syncs parent directories BEFORE index publication (AC-015).
+type BatchPublisher struct {
+	store       *Store
+	staged      []stagedFile
+	touchedDirs map[string]bool
+}
+
+type stagedFile struct {
+	tmpPath   string
+	finalPath string
+	kind      string
+}
+
+// NewBatch begins a batched durable publication transaction on s.
+func (s *Store) NewBatch() *BatchPublisher {
+	return &BatchPublisher{
+		store:       s,
+		touchedDirs: map[string]bool{},
+	}
+}
+
+// StageObject serializes and stages an immutable CacheObject in v1/tmp/ without
+// renaming it yet. Returns its content-addressed SHA-256.
+func (bp *BatchPublisher) StageObject(envID string, sum *summary.FuncSummary, depsOut []string) (string, error) {
 	if sum == nil {
 		return "", errors.New("summary is nil")
 	}
+	raw, objHash, finalPath, err := bp.store.encodeObject(envID, sum, depsOut)
+	if err != nil {
+		return "", err
+	}
+	if _, ok := bp.store.LoadObject(objHash, envID, sum.FunctionID, sum.BodyHash); ok {
+		return objHash, nil
+	}
+	tmpPath, err := bp.store.stageTempFile(raw, "object")
+	if err != nil {
+		return "", err
+	}
+	bp.staged = append(bp.staged, stagedFile{tmpPath: tmpPath, finalPath: finalPath, kind: "object"})
+	bp.touchedDirs[filepath.Dir(finalPath)] = true
+	return objHash, nil
+}
+
+// StageManifest serializes and stages an immutable FrontendManifest in v1/tmp/.
+func (bp *BatchPublisher) StageManifest(envID string, m *frontend.FrontendManifest) (string, error) {
+	if m == nil {
+		return "", nil
+	}
+	raw, hash, finalPath, err := bp.store.encodeManifest(envID, m)
+	if err != nil {
+		return "", err
+	}
+	if _, ok := bp.store.LoadManifest(hash, envID); ok {
+		return hash, nil
+	}
+	tmpPath, err := bp.store.stageTempFile(raw, "manifest")
+	if err != nil {
+		return "", err
+	}
+	bp.staged = append(bp.staged, stagedFile{tmpPath: tmpPath, finalPath: finalPath, kind: "manifest"})
+	bp.touchedDirs[filepath.Dir(finalPath)] = true
+	return hash, nil
+}
+
+// Commit flushes all staged temp files durably to disk, atomically renames each
+// to its content-addressed path, and synchronizes target directories.
+func (bp *BatchPublisher) Commit() error {
+	if len(bp.staged) == 0 {
+		return nil
+	}
+	// 1. Flush all staged temp file data & metadata before ANY rename.
+	if err := syncFilesystem(bp.store.TmpDir); err != nil {
+		for _, st := range bp.staged {
+			if serr := syncPath(st.tmpPath); serr != nil {
+				return serr
+			}
+		}
+	}
+	// 2. Atomically rename all flushed temp files into final content-addressed paths.
+	for i, st := range bp.staged {
+		if bp.store.CrashHook != nil {
+			if err := bp.store.CrashHook("before_" + st.kind + "_rename"); err != nil {
+				return err
+			}
+		}
+		if err := os.Rename(st.tmpPath, st.finalPath); err != nil {
+			return err
+		}
+		bp.staged[i].tmpPath = ""
+	}
+	// 3. Synchronize parent directories before caller publishes index.json.
+	if err := syncFilesystem(bp.store.V1Dir); err != nil {
+		for d := range bp.touchedDirs {
+			_ = syncDir(d)
+		}
+	}
+	bp.staged = nil
+	return nil
+}
+
+// Abort deletes any unrenamed staged temp files left in v1/tmp/.
+func (bp *BatchPublisher) Abort() {
+	for _, st := range bp.staged {
+		if st.tmpPath != "" {
+			_ = os.Remove(st.tmpPath)
+		}
+	}
+	bp.staged = nil
+}
+
+func (s *Store) encodeObject(envID string, sum *summary.FuncSummary, depsOut []string) ([]byte, string, string, error) {
 	deps := append([]string(nil), depsOut...)
 	sort.Strings(deps)
 	sum.Canonicalize()
@@ -317,25 +441,171 @@ func (s *Store) PublishObject(envID string, sum *summary.FuncSummary, depsOut []
 	}
 	raw, err := json.Marshal(obj)
 	if err != nil {
-		return "", err
+		return nil, "", "", err
 	}
 	raw = append(raw, '\n')
 	if int64(len(raw)) > MaxObjectBytes {
-		return "", errors.New("cache object exceeds size limit")
+		return nil, "", "", errors.New("cache object exceeds size limit")
 	}
 	digestBytes := sha256.Sum256(raw)
 	objHash := hex.EncodeToString(digestBytes[:])
-	finalPath := filepath.Join(s.ObjDir, objHash+".json")
+	return raw, objHash, filepath.Join(s.ObjDir, objHash+".json"), nil
+}
 
+func (s *Store) encodeManifest(envID string, m *frontend.FrontendManifest) ([]byte, string, string, error) {
+	mb, err := json.Marshal(m)
+	if err != nil {
+		return nil, "", "", err
+	}
+	mh := sha256.Sum256(mb)
+	obj := ManifestObject{
+		SchemaVersion: CacheSchemaVersion,
+		EnvIdentity:   envID,
+		Manifest:      m,
+		PayloadSHA256: hex.EncodeToString(mh[:]),
+	}
+	raw, err := json.Marshal(obj)
+	if err != nil {
+		return nil, "", "", err
+	}
+	raw = append(raw, '\n')
+	if int64(len(raw)) > MaxObjectBytes {
+		return nil, "", "", errors.New("manifest object exceeds size limit")
+	}
+	sum := sha256.Sum256(raw)
+	hash := hex.EncodeToString(sum[:])
+	return raw, hash, filepath.Join(s.ManifestDir, hash+".json"), nil
+}
+
+func (s *Store) stageTempFile(data []byte, kind string) (string, error) {
+	if s.CrashHook != nil {
+		if err := s.CrashHook("before_" + kind + "_write"); err != nil {
+			return "", err
+		}
+	}
+	tmp, err := os.CreateTemp(s.TmpDir, kind+"-*.tmp")
+	if err != nil {
+		return "", err
+	}
+	tmpPath := tmp.Name()
+	ok := false
+	defer func() {
+		if !ok {
+			_ = tmp.Close()
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := tmp.Chmod(0600); err != nil {
+		return "", err
+	}
+	mid := len(data) / 2
+	if _, err := tmp.Write(data[:mid]); err != nil {
+		return "", err
+	}
+	if s.CrashHook != nil {
+		if err := s.CrashHook("after_" + kind + "_partial_write"); err != nil {
+			return "", err
+		}
+	}
+	if _, err := tmp.Write(data[mid:]); err != nil {
+		return "", err
+	}
+	if err := tmp.Close(); err != nil {
+		return "", err
+	}
+	ok = true
+	return tmpPath, nil
+}
+
+// PublishObject atomically writes a checksummed immutable CacheObject and returns its SHA256.
+// Callers publishing multiple objects should prefer NewBatch() for single-barrier durability.
+func (s *Store) PublishObject(envID string, sum *summary.FuncSummary, depsOut []string) (string, error) {
+	if sum == nil {
+		return "", errors.New("summary is nil")
+	}
+	raw, objHash, finalPath, err := s.encodeObject(envID, sum, depsOut)
+	if err != nil {
+		return "", err
+	}
 	// Already exists and verified? Keep immutable object untouched.
 	if _, ok := s.LoadObject(objHash, envID, sum.FunctionID, sum.BodyHash); ok {
 		return objHash, nil
 	}
-
-	if err := s.atomicWrite(finalPath, raw, "object", false); err != nil {
+	if err := s.atomicWrite(finalPath, raw, "object", true, false); err != nil {
 		return "", err
 	}
 	return objHash, nil
+}
+
+// PublishManifest atomically writes a checksummed immutable FrontendManifest object.
+func (s *Store) PublishManifest(envID string, m *frontend.FrontendManifest) (string, error) {
+	if m == nil {
+		return "", nil
+	}
+	raw, hash, finalPath, err := s.encodeManifest(envID, m)
+	if err != nil {
+		return "", err
+	}
+	if _, ok := s.LoadManifest(hash, envID); ok {
+		return hash, nil
+	}
+	if err := s.atomicWrite(finalPath, raw, "manifest", true, true); err != nil {
+		return "", err
+	}
+	return hash, nil
+}
+
+// LoadManifest strictly verifies checksum, schema, and env identity for a cached FrontendManifest.
+func (s *Store) LoadManifest(hash, expectedEnv string) (*frontend.FrontendManifest, bool) {
+	if !isHexSHA256(hash) {
+		return nil, false
+	}
+	p := filepath.Join(s.ManifestDir, hash+".json")
+	raw, err := readRegularSafe(p, MaxObjectBytes)
+	if err != nil {
+		return nil, false
+	}
+	sum := sha256.Sum256(raw)
+	if hex.EncodeToString(sum[:]) != hash {
+		s.quarantine(p, "manifest-"+hash)
+		return nil, false
+	}
+	var obj ManifestObject
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&obj); err != nil {
+		s.quarantine(p, "manifest-"+hash)
+		return nil, false
+	}
+	if obj.SchemaVersion != CacheSchemaVersion || obj.EnvIdentity != expectedEnv || obj.Manifest == nil ||
+		obj.Manifest.Version != frontend.FrontendManifestVersion {
+		return nil, false
+	}
+	mb, err := json.Marshal(obj.Manifest)
+	if err != nil {
+		return nil, false
+	}
+	mh := sha256.Sum256(mb)
+	if hex.EncodeToString(mh[:]) != obj.PayloadSHA256 {
+		s.quarantine(p, "manifest-"+hash)
+		return nil, false
+	}
+	return obj.Manifest, true
+}
+
+// PruneManifests removes superseded manifest files other than keepHash.
+func (s *Store) PruneManifests(keepHash string) {
+	entries, err := os.ReadDir(s.ManifestDir)
+	if err != nil {
+		return
+	}
+	keepName := keepHash + ".json"
+	for _, e := range entries {
+		if e.IsDir() || e.Name() == keepName {
+			continue
+		}
+		_ = os.Remove(filepath.Join(s.ManifestDir, e.Name()))
+	}
 }
 
 // SyncObjectsDir fsyncs the objects directory once after publishing a batch of objects.
@@ -354,7 +624,7 @@ func (s *Store) PublishIndex(idx *CacheIndex) error {
 		return err
 	}
 	raw = append(raw, '\n')
-	return s.atomicWrite(filepath.Join(s.V1Dir, "index.json"), raw, "index", true)
+	return s.atomicWrite(filepath.Join(s.V1Dir, "index.json"), raw, "index", true, true)
 }
 
 // Evict enforces MaxBytes by removing oldest-unused objects (never touches source).
@@ -402,7 +672,7 @@ func (s *Store) Evict(keepHashes map[string]bool) error {
 	return nil
 }
 
-func (s *Store) atomicWrite(finalPath string, data []byte, kind string, syncParent bool) error {
+func (s *Store) atomicWrite(finalPath string, data []byte, kind string, syncFile, syncParent bool) error {
 	if s.CrashHook != nil {
 		if err := s.CrashHook("before_" + kind + "_write"); err != nil {
 			return err
@@ -436,8 +706,10 @@ func (s *Store) atomicWrite(finalPath string, data []byte, kind string, syncPare
 	if _, err := tmp.Write(data[mid:]); err != nil {
 		return err
 	}
-	if err := tmp.Sync(); err != nil {
-		return err
+	if syncFile {
+		if err := tmp.Sync(); err != nil {
+			return err
+		}
 	}
 	if err := tmp.Close(); err != nil {
 		return err
@@ -477,7 +749,7 @@ func Inspect(cacheDir string) (InspectReport, error) {
 		return rep, err
 	}
 	v1 := filepath.Join(absCache, "v1")
-	if b, err := os.ReadFile(filepath.Join(v1, markerFilename)); err == nil && string(b) == markerContent {
+	if b, err := readRegularSafe(filepath.Join(v1, markerFilename), 1024); err == nil && string(b) == markerContent {
 		rep.Initialized = true
 	} else {
 		return rep, nil
@@ -515,6 +787,16 @@ func Inspect(cacheDir string) (InspectReport, error) {
 			}
 		}
 	}
+	if mentries, err := os.ReadDir(filepath.Join(v1, "manifests")); err == nil {
+		for _, e := range mentries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+				continue
+			}
+			if info, err := e.Info(); err == nil && info.Mode().IsRegular() {
+				rep.TotalBytes += info.Size()
+			}
+		}
+	}
 	if qentries, err := os.ReadDir(filepath.Join(v1, "quarantine")); err == nil {
 		rep.Quarantined = len(qentries)
 	}
@@ -543,7 +825,7 @@ func Clear(cacheDir string) error {
 		}
 	}
 	v1 := filepath.Join(absCache, "v1")
-	b, err := os.ReadFile(filepath.Join(v1, markerFilename))
+	b, err := readRegularSafe(filepath.Join(v1, markerFilename), 1024)
 	if err != nil || string(b) != markerContent {
 		return ErrNotOwnedCache
 	}
@@ -558,7 +840,7 @@ func Clear(cacheDir string) error {
 		return ErrCacheLocked
 	}
 	defer syscall.Flock(int(lf.Fd()), syscall.LOCK_UN)
-	for _, sub := range []string{"objects", "tmp", "quarantine"} {
+	for _, sub := range []string{"objects", "manifests", "tmp", "quarantine"} {
 		_ = os.RemoveAll(filepath.Join(v1, sub))
 		_ = os.MkdirAll(filepath.Join(v1, sub), 0700)
 	}
@@ -580,7 +862,7 @@ func readRegularSafe(path string, maxBytes int64) ([]byte, error) {
 	if err != nil || !info.Mode().IsRegular() {
 		return nil, errors.New("not a regular non-symlink file")
 	}
-	f, err := os.Open(path)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -596,6 +878,31 @@ func readRegularSafe(path string, maxBytes int64) ([]byte, error) {
 	return b, nil
 }
 
+// resolveWithAncestors resolves symlinks along the longest existing ancestor prefix
+// of absPath so non-existent child paths beneath a symlinked parent cannot escape checks.
+func resolveWithAncestors(absPath string) (string, error) {
+	cur := filepath.Clean(absPath)
+	var tail []string
+	for {
+		if _, err := os.Lstat(cur); err == nil {
+			resolved, err := filepath.EvalSymlinks(cur)
+			if err != nil {
+				return "", err
+			}
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			return resolved, nil
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return absPath, nil
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
+}
+
 func syncDir(dir string) error {
 	d, err := os.Open(dir)
 	if err != nil {
@@ -603,6 +910,15 @@ func syncDir(dir string) error {
 	}
 	defer d.Close()
 	return d.Sync()
+}
+
+func syncPath(path string) error {
+	f, err := os.OpenFile(path, os.O_RDONLY, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
 }
 
 func isHexSHA256(s string) bool {

@@ -371,3 +371,249 @@ func main() {
 		t.Fatalf("multi-return struct separation failed: cov=%s findings=%+v", res.Coverage, res.Findings)
 	}
 }
+
+// Comprehensive adversarial Go language semantics regression suite:
+// generics, package-level & func init() globals (same & cross package),
+// defer closures mutating named return values, closure captured reads,
+// pointer out-params & in-params, pass-by-value struct field sensitivity,
+// map/slice of struct pointers, $bound method values, promoted methods, **T.
+func TestAdversarialGoConstructsRegression(t *testing.T) {
+	cases := []struct {
+		name         string
+		extraFiles   map[string]string
+		mainGo       string
+		wantCoverage string
+		wantFindings int
+		wantSink     string
+	}{
+		{
+			name: "generic_identity_pos",
+			mainGo: `package main
+import ("example.org/app/io"; "example.org/app/sink")
+func Id[T any](x T) T { return x }
+func main() { sink.Exec(Id(io.ReadUntrusted())) }
+`,
+			wantCoverage: "COMPLETE",
+			wantFindings: 1,
+			wantSink:     "example.org/app/sink.Exec",
+		},
+		{
+			name: "generic_second_clean_neg",
+			mainGo: `package main
+import ("example.org/app/io"; "example.org/app/sink")
+func Second[T any](a, b T) T { return b }
+func main() { sink.Exec(Second(io.ReadUntrusted(), "clean")) }
+`,
+			wantCoverage: "COMPLETE",
+			wantFindings: 0,
+		},
+		{
+			name: "pkg_var_init_global_pos",
+			mainGo: `package main
+import ("example.org/app/io"; "example.org/app/sink")
+var G = io.ReadSecret()
+func main() { sink.Log(G) }
+`,
+			wantCoverage: "COMPLETE",
+			wantFindings: 1,
+			wantSink:     "example.org/app/sink.Log",
+		},
+		{
+			name: "func_init_global_pos",
+			mainGo: `package main
+import ("example.org/app/io"; "example.org/app/sink")
+var G string
+func init() { G = io.ReadSecret() }
+func main() { sink.Log(G) }
+`,
+			wantCoverage: "COMPLETE",
+			wantFindings: 1,
+			wantSink:     "example.org/app/sink.Log",
+		},
+		{
+			name: "cross_pkg_init_global_pos",
+			extraFiles: map[string]string{
+				"g/g.go": "package g\nimport \"example.org/app/io\"\nvar Secret = io.ReadSecret()\n",
+			},
+			mainGo: `package main
+import ("example.org/app/g"; "example.org/app/sink")
+func main() { sink.Log(g.Secret) }
+`,
+			wantCoverage: "COMPLETE",
+			wantFindings: 1,
+			wantSink:     "example.org/app/sink.Log",
+		},
+		{
+			name: "defer_closure_named_return_pos",
+			mainGo: `package main
+import ("example.org/app/io"; "example.org/app/sink")
+func leak() (out string) {
+	defer func() { out = io.ReadSecret() }()
+	return "clean"
+}
+func main() { sink.Log(leak()) }
+`,
+			wantCoverage: "COMPLETE",
+			wantFindings: 1,
+			wantSink:     "example.org/app/sink.Log",
+		},
+		{
+			name: "closure_capture_mutated_read_pos",
+			mainGo: `package main
+import ("example.org/app/io"; "example.org/app/sink")
+func main() {
+	x := "init"
+	f := func() { sink.Log(x) }
+	x = io.ReadSecret()
+	f()
+}
+`,
+			wantCoverage: "COMPLETE",
+			wantFindings: 1,
+			wantSink:     "example.org/app/sink.Log",
+		},
+		{
+			name: "pointer_out_param_write_pos",
+			mainGo: `package main
+import ("example.org/app/io"; "example.org/app/sink")
+func set(p *string) { *p = io.ReadSecret() }
+func main() {
+	var s string
+	set(&s)
+	sink.Log(s)
+}
+`,
+			wantCoverage: "COMPLETE",
+			wantFindings: 1,
+			wantSink:     "example.org/app/sink.Log",
+		},
+		{
+			name: "pointer_in_param_read_pos",
+			mainGo: `package main
+import ("example.org/app/io"; "example.org/app/sink")
+func logPtr(p *string) { sink.Log(*p) }
+func main() {
+	s := io.ReadSecret()
+	logPtr(&s)
+}
+`,
+			wantCoverage: "COMPLETE",
+			wantFindings: 1,
+			wantSink:     "example.org/app/sink.Log",
+		},
+		{
+			name: "struct_by_value_field_sensitive",
+			mainGo: `package main
+import ("example.org/app/io"; "example.org/app/sink")
+type Req struct { Dirty, Safe string }
+func getDirty(r Req) string { return r.Dirty }
+func getSafe(r Req) string { return r.Safe }
+func main() {
+	r := Req{Dirty: io.ReadUntrusted(), Safe: "ok"}
+	sink.Open(getDirty(r))
+	sink.Exec(getSafe(r))
+}
+`,
+			wantCoverage: "COMPLETE",
+			wantFindings: 1,
+			wantSink:     "example.org/app/sink.Open",
+		},
+		{
+			name: "map_of_struct_ptrs_field_sensitive",
+			mainGo: `package main
+import ("example.org/app/io"; "example.org/app/sink")
+type Req struct { Dirty, Safe string }
+func main() {
+	m := map[string]*Req{"a": &Req{Dirty: io.ReadUntrusted(), Safe: "ok"}}
+	sink.Open(m["a"].Dirty)
+	sink.Exec(m["a"].Safe)
+}
+`,
+			wantCoverage: "COMPLETE",
+			wantFindings: 1,
+			wantSink:     "example.org/app/sink.Open",
+		},
+		{
+			name: "slice_of_struct_ptrs_field_sensitive",
+			mainGo: `package main
+import ("example.org/app/io"; "example.org/app/sink")
+type Req struct { Dirty, Safe string }
+func main() {
+	sl := []*Req{&Req{Dirty: io.ReadUntrusted(), Safe: "ok"}}
+	sink.Open(sl[0].Dirty)
+	sink.Exec(sl[0].Safe)
+}
+`,
+			wantCoverage: "COMPLETE",
+			wantFindings: 1,
+			wantSink:     "example.org/app/sink.Open",
+		},
+		{
+			name: "method_value_bound_wrapper_pos",
+			mainGo: `package main
+import ("example.org/app/io"; "example.org/app/sink")
+type S struct{}
+func (S) Run(x string) { sink.Exec(x) }
+func apply(fn func(string), v string) { fn(v) }
+func main() {
+	var s S
+	apply(s.Run, io.ReadUntrusted())
+}
+`,
+			wantCoverage: "COMPLETE",
+			wantFindings: 1,
+			wantSink:     "example.org/app/sink.Exec",
+		},
+		{
+			name: "embedded_promoted_method_pos",
+			mainGo: `package main
+import ("example.org/app/io"; "example.org/app/sink")
+type Base struct{}
+func (Base) Run(x string) { sink.Exec(x) }
+type Outer struct { Base }
+func main() {
+	var o Outer
+	o.Run(io.ReadUntrusted())
+}
+`,
+			wantCoverage: "COMPLETE",
+			wantFindings: 1,
+			wantSink:     "example.org/app/sink.Exec",
+		},
+		{
+			name: "ptr_to_ptr_interproc_pos",
+			mainGo: `package main
+import ("example.org/app/io"; "example.org/app/sink")
+func deref2(pp **string) string { return **pp }
+func main() {
+	v := io.ReadSecret()
+	p := &v
+	sink.Log(deref2(&p))
+}
+`,
+			wantCoverage: "COMPLETE",
+			wantFindings: 1,
+			wantSink:     "example.org/app/sink.Log",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			files := basePackages()
+			for k, v := range tc.extraFiles {
+				files[k] = v
+			}
+			files["main.go"] = tc.mainGo
+			res := runSourceAnalysis(t, files, basePolicy)
+			if res.Coverage != tc.wantCoverage {
+				t.Fatalf("coverage=%s want=%s reasons=%v diags=%+v", res.Coverage, tc.wantCoverage, res.Reasons, res.Diagnostics)
+			}
+			if len(res.Findings) != tc.wantFindings {
+				t.Fatalf("findings=%d want=%d got=%+v", len(res.Findings), tc.wantFindings, res.Findings)
+			}
+			if tc.wantSink != "" && res.Findings[0].Sink.Symbol != tc.wantSink {
+				t.Fatalf("sink=%s want=%s", res.Findings[0].Sink.Symbol, tc.wantSink)
+			}
+		})
+	}
+}

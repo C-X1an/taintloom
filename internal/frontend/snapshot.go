@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 
 	"golang.org/x/mod/modfile"
 )
@@ -323,7 +324,7 @@ func CreateSnapshot(rootDir, tmpParent string, lim Limits) (*Snapshot, error) {
 }
 
 func readRegularBounded(path string, maxBytes int64) ([]byte, error) {
-	f, err := os.Open(path)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil, err
 	}

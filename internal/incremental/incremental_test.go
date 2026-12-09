@@ -518,6 +518,41 @@ func main() { sink.Exec(wrap(io.Read())) }
 		})
 	}
 
+	// Manifest publication crashpoints (via AnalyzeSnapshot).
+	for _, stage := range []string{"before_manifest_write", "after_manifest_partial_write", "before_manifest_rename"} {
+		t.Run("crash_"+stage, func(t *testing.T) {
+			cacheDir := t.TempDir()
+			st, err := Open(cacheDir, srcDir, DefaultMaxBytes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			st.CrashHook = func(cur string) error {
+				if cur == stage {
+					return errors.New("simulated crash at " + cur)
+				}
+				return nil
+			}
+			_, rCrash, err := AnalyzeSnapshot(context.Background(), snap, frontend.LoadOptions{TmpDir: t.TempDir()}, pol, summary.DefaultMaxWork, st)
+			_ = st.Close()
+			if err != nil {
+				t.Fatalf("crashed manifest publication should still return valid computed result: %v", err)
+			}
+			if normalize(rCrash.Summary) != want {
+				t.Fatal("result diverged during manifest crash")
+			}
+
+			st2, err := Open(cacheDir, srcDir, DefaultMaxBytes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, rRec, err := AnalyzeSnapshot(context.Background(), snap, frontend.LoadOptions{TmpDir: t.TempDir()}, pol, summary.DefaultMaxWork, st2)
+			_ = st2.Close()
+			if err != nil || normalize(rRec.Summary) != want {
+				t.Fatalf("post-manifest-crash recovery failed: err=%v", err)
+			}
+		})
+	}
+
 	// Corrupt cached object bytes AND corrupt index.json -> must quarantine/recompute!
 	t.Run("corrupt_object_bytes", func(t *testing.T) {
 		cacheDir := t.TempDir()
@@ -582,5 +617,224 @@ func main() { sink.Exec(wrap(io.Read())) }
 	_ = stLock.Close()
 	if err := Clear(lockedDir); err != nil {
 		t.Fatalf("Clear failed after lock released: %v", err)
+	}
+}
+
+// Regression tests for fast-path incremental frontend, Phase 1 early-cutoff,
+// Phase 2 semantic-changing leaf edits, fallback on structural/import/interface edits,
+// manifest tamper quarantine, GlobalsInitHash var-to-var edit, and ancestor symlink escape.
+func TestFastPathEarlyCutoffAndFallbackWarmEqualsCold(t *testing.T) {
+	srcDir := t.TempDir()
+	cacheDir := t.TempDir()
+	pol, err := policy.Decode(strings.NewReader(testPolicyJSON))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	base := map[string]string{
+		"go.mod":    "module example.org/inc\n\ngo 1.26.0\n",
+		"io/io.go":  "package io\nfunc Read() string { return \"\" }\n",
+		"safe/s.go": "package safe\nfunc Clean(s string) string { return s }\n",
+		"sink/k.go": "package sink\nfunc Exec(s string) {}\nfunc Open(s string) {}\n",
+		"leaf/a.go": "package leaf\nfunc PassA(x string) string { return x + \"_v0\" }\n",
+		"leaf/b.go": "package leaf\nfunc PassB(x string) string { return x + \"_b\" }\n",
+		"main.go": `package main
+import ("example.org/inc/io"; "example.org/inc/leaf"; "example.org/inc/sink")
+func main() { sink.Open(leaf.PassA(io.Read())); _ = leaf.PassB("ok") }
+`,
+	}
+
+	runBoth := func(t *testing.T, files map[string]string) (*RunResult, *RunResult) {
+		t.Helper()
+		writeFiles(t, srcDir, files)
+		snap, err := frontend.CreateSnapshot(srcDir, t.TempDir(), frontend.DefaultLimits())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer snap.Close()
+		loadOpts := frontend.LoadOptions{TmpDir: t.TempDir()}
+		st, err := Open(cacheDir, srcDir, DefaultMaxBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, warm, err := AnalyzeSnapshot(context.Background(), snap, loadOpts, pol, summary.DefaultMaxWork, st)
+		_ = st.Close()
+		if err != nil {
+			t.Fatalf("warm AnalyzeSnapshot failed: %v", err)
+		}
+		_, cold, err := AnalyzeSnapshot(context.Background(), snap, loadOpts, pol, summary.DefaultMaxWork, nil)
+		if err != nil {
+			t.Fatalf("cold AnalyzeSnapshot failed: %v", err)
+		}
+		if normalize(warm.Summary) != normalize(cold.Summary) {
+			t.Fatalf("WARM != COLD!\nwarm=%s\ncold=%s", normalize(warm.Summary), normalize(cold.Summary))
+		}
+		return warm, cold
+	}
+
+	cloneBase := func() map[string]string {
+		m := map[string]string{}
+		for k, v := range base {
+			m[k] = v
+		}
+		return m
+	}
+
+	// 1. Initial populate (1 finding).
+	w1, _ := runBoth(t, cloneBase())
+	if len(w1.Summary.Findings) != 1 {
+		t.Fatalf("expected 1 finding, got %d", len(w1.Summary.Findings))
+	}
+
+	// 2. Body-only non-semantic edit in leaf/a.go (Phase 1 Early-Cutoff: main reused!).
+	f2 := cloneBase()
+	f2["leaf/a.go"] = "package leaf\nfunc PassA(x string) string { return x + \"_v1\" }\n"
+	w2, _ := runBoth(t, f2)
+	if len(w2.Summary.Findings) != 1 || w2.Summary.Stats.SummariesReused == 0 {
+		t.Fatalf("early-cutoff failed: findings=%d stats=%+v", len(w2.Summary.Findings), w2.Summary.Stats)
+	}
+
+	// 3. Semantic-changing body edit in leaf/a.go (breaks taint flow -> Phase 2 recomputes main -> 0 findings!).
+	f3 := cloneBase()
+	f3["leaf/a.go"] = "package leaf\nfunc PassA(x string) string { _ = x; return \"const\" }\n"
+	w3, _ := runBoth(t, f3)
+	if len(w3.Summary.Findings) != 0 {
+		t.Fatalf("WARM != COLD: semantic edit expected 0 findings, got %d", len(w3.Summary.Findings))
+	}
+
+	// 4. Tamper manifest file on disk -> must quarantine and fall back cleanly!
+	manEntries, _ := os.ReadDir(filepath.Join(cacheDir, "v1", "manifests"))
+	for _, e := range manEntries {
+		p := filepath.Join(cacheDir, "v1", "manifests", e.Name())
+		_ = os.WriteFile(p, []byte("corrupted-manifest"), 0600)
+	}
+	f4 := cloneBase()
+	f4["leaf/a.go"] = "package leaf\nfunc PassA(x string) string { return x + \"_v4\" }\n"
+	w4, _ := runBoth(t, f4)
+	if len(w4.Summary.Findings) != 1 {
+		t.Fatalf("post-tampered-manifest fallback failed: findings=%d", len(w4.Summary.Findings))
+	}
+
+	// 5. Structural edit (adding a new file & signature change) -> fallback to full load.
+	f5 := cloneBase()
+	f5["leaf/c.go"] = "package leaf\nfunc PassC(x string) string { return x }\n"
+	f5["main.go"] = `package main
+import ("example.org/inc/io"; "example.org/inc/leaf"; "example.org/inc/sink")
+func main() { sink.Exec(leaf.PassC(io.Read())); _ = leaf.PassB("ok") }
+`
+	w5, _ := runBoth(t, f5)
+	if len(w5.Summary.Findings) != 1 || w5.Summary.Findings[0].Sink.Symbol != "example.org/inc/sink.Exec" {
+		t.Fatalf("structural fallback failed: %+v", w5.Summary.Findings)
+	}
+
+	// 6. Global initializer edit (var G = A -> var G = B) MUST change GlobalsInitHash & EnvIdentity!
+	gDir := t.TempDir()
+	gFiles1 := map[string]string{
+		"go.mod":    "module example.org/inc\n\ngo 1.26.0\n",
+		"io/io.go":  "package io\nfunc Read() string { return \"\" }\n",
+		"sink/k.go": "package sink\nfunc Exec(s string) {}\n",
+		"main.go": `package main
+import ("example.org/inc/io"; "example.org/inc/sink")
+var A = "clean"
+var B = io.Read()
+var G = A
+func main() { sink.Exec(G) }
+`,
+	}
+	writeFiles(t, gDir, gFiles1)
+	sA, lpA := loadAndLower(t, gDir, nil)
+	defer sA.Close()
+	_, envA := ComputeEnvIdentity(lpA, pol, summary.DefaultMaxWork)
+
+	gFiles2 := map[string]string{
+		"go.mod":    gFiles1["go.mod"],
+		"io/io.go":  gFiles1["io/io.go"],
+		"sink/k.go": gFiles1["sink/k.go"],
+		"main.go": `package main
+import ("example.org/inc/io"; "example.org/inc/sink")
+var A = "clean"
+var B = io.Read()
+var G = B
+func main() { sink.Exec(G) }
+`,
+	}
+	writeFiles(t, gDir, gFiles2)
+	sB, lpB := loadAndLower(t, gDir, nil)
+	defer sB.Close()
+	_, envB := ComputeEnvIdentity(lpB, pol, summary.DefaultMaxWork)
+	if envA == envB {
+		t.Fatal("changing var G = A to var G = B did not change GlobalsInitHash/EnvIdentity")
+	}
+
+	// 7. Same-package sibling caller + line-shift witness span + closure introduction
+	// MUST all preserve exact warm == cold equality (falling back when needed).
+	f7 := cloneBase()
+	f7["leaf/a.go"] = "package leaf\nfunc PassA(x string) string { return x }\n"
+	f7["leaf/b.go"] = "package leaf\nfunc PassB(x string) string { return PassA(x) }\n"
+	f7["main.go"] = `package main
+import ("example.org/inc/io"; "example.org/inc/leaf"; "example.org/inc/sink")
+func main() { sink.Open(leaf.PassB(io.Read())) }
+`
+	w7a, _ := runBoth(t, f7)
+	if len(w7a.Summary.Findings) != 1 {
+		t.Fatalf("sibling caller setup expected 1 finding, got %d", len(w7a.Summary.Findings))
+	}
+	// Break PassA flow -> sibling PassB in same package MUST be invalidated (full fallback).
+	f7b := map[string]string{}
+	for k, v := range f7 {
+		f7b[k] = v
+	}
+	f7b["leaf/a.go"] = "package leaf\nfunc PassA(x string) string { _ = x; return \"safe\" }\n"
+	w7b, _ := runBoth(t, f7b)
+	if len(w7b.Summary.Findings) != 0 {
+		t.Fatalf("sibling caller invalidation failed: expected 0 findings, got %d", len(w7b.Summary.Findings))
+	}
+	// Introduce closure inside PassA -> fast-path MUST reject closure and match cold.
+	f7c := map[string]string{}
+	for k, v := range f7 {
+		f7c[k] = v
+	}
+	f7c["leaf/a.go"] = "package leaf\nfunc PassA(x string) string { fn := func(s string) string { return s }; return fn(x) }\n"
+	w7c, _ := runBoth(t, f7c)
+	if len(w7c.Summary.Findings) != 1 {
+		t.Fatalf("closure introduction fallback failed: expected 1 finding, got %d", len(w7c.Summary.Findings))
+	}
+	// Witness line-shift inside a function calling a source directly -> must update spans identically to cold.
+	f7d := map[string]string{}
+	for k, v := range f7 {
+		f7d[k] = v
+	}
+	f7d["leaf/a.go"] = "package leaf\nimport \"example.org/inc/io\"\nfunc PassA(x string) string {\n\t_ = x\n\treturn io.Read()\n}\n"
+	runBoth(t, f7d)
+	f7e := map[string]string{}
+	for k, v := range f7d {
+		f7e[k] = v
+	}
+	f7e["leaf/a.go"] = "package leaf\nimport \"example.org/inc/io\"\nfunc PassA(x string) string {\n\t_ = x\n\n\n\treturn io.Read()\n}\n"
+	runBoth(t, f7e)
+}
+
+// Security regression: ancestor symlink redirecting cacheDir inside sourceRoot MUST be rejected.
+func TestCacheOpenRejectsSymlinkAncestorOverlap(t *testing.T) {
+	base := t.TempDir()
+	srcDir := filepath.Join(base, "src")
+	if err := os.MkdirAll(srcDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	symToSrc := filepath.Join(base, "sym_to_src")
+	if err := os.Symlink(srcDir, symToSrc); err != nil {
+		t.Fatal(err)
+	}
+	escapedCache := filepath.Join(symToSrc, "nested_cache")
+	st, err := Open(escapedCache, srcDir, DefaultMaxBytes)
+	if err == nil {
+		_ = st.Close()
+		t.Fatal("SECURITY FAILURE: Open allowed cache inside sourceRoot via ancestor symlink")
+	}
+	if !errors.Is(err, ErrCachePathUnsafe) {
+		t.Fatalf("expected ErrCachePathUnsafe, got %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(srcDir, "nested_cache")); statErr == nil {
+		t.Fatal("SECURITY FAILURE: cache directory was created inside sourceRoot")
 	}
 }

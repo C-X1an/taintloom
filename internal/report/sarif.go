@@ -6,7 +6,7 @@ import (
 	"sort"
 )
 
-const SarifSchemaURI = "https://json.schemastore.org/sarif-2.1.0.json"
+const SarifSchemaURI = "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json"
 
 // SARIF v2.1.0 minimal strict structures (OASIS SARIF 2.1.0).
 type sarifLog struct {

@@ -15,11 +15,11 @@ A static-analysis finding should explain how a value can flow from source to sin
 | Capability | What it establishes |
 |---|---|
 | Finite IR graph kernel (`internal/flow`) | Possible category-labelled source-to-sink flows, category-specific sanitizers, cycles, deterministic witnesses, bounded work/output |
-| Hardened Go frontend (`internal/frontend`) | Immutable read-only module snapshot, symlink/`replace`/`go.work` escape rejection, Linux `unshare -r -n` network namespace isolation, typed SSA + RTA, explicit unsupported diagnostics |
+| Hardened Go frontend (`internal/frontend`) | Immutable read-only module snapshot, symlink/`replace`/`go.work` escape rejection, Linux `unshare -r -n` / read-only `bwrap --unshare-net` isolation, typed SSA + RTA, incremental declaration-stub fast loader, explicit unsupported diagnostics |
 | Exact symbol policy (`internal/policy`) | Fully qualified canonical symbol matching (`pkg.Func`, `(*pkg.Type).Method`), zero basename guessing, signature mismatch -> `INCOMPLETE` without sanitization |
-| Interprocedural summaries (`internal/summary`) | Tarjan SCC fixed-point summaries without cross-return confusion, depth-2 + wildcard allocation-site heap abstraction, field-sensitive structs, slices/maps, bounded RTA interfaces |
-| Incremental cache (`internal/incremental`) | Content-addressed SHA-256 objects, single-writer `flock`, atomic write+sync+rename, union old+new reverse-dependency invalidation, corrupt object quarantine and cold fallback |
-| Reports & CLI (`internal/report`, `cmd/taintloom`) | Versioned JSON, OASIS SARIF v2.1.0, context-escaped static HTML (strict CSP, zero external assets), deterministic 16 MiB byte cap, `explain`, `cache inspect/clear` |
+| Interprocedural summaries (`internal/summary`) | Tarjan SCC fixed-point summaries without cross-return confusion, depth-2 + wildcard allocation-site heap abstraction, generics, package-init globals, closures/defers, field-sensitive structs, slices/maps, bounded RTA interfaces |
+| Incremental cache (`internal/incremental`) | Content-addressed SHA-256 objects & verified manifests, single-writer `flock`, batched `syncfs`/atomic publish, Phase 1 early-cutoff + Phase 2 union old+new reverse-dependency invalidation, corrupt object/manifest quarantine and cold fallback |
+| Reports & CLI (`internal/report`, `cmd/taintloom`) | Versioned JSON, OASIS SARIF v2.1.0 (validated offline against pinned OASIS schema), context-escaped static HTML (strict CSP, zero external assets), deterministic 16 MiB byte cap, `explain`, `cache inspect/clear` |
 
 ## Quick start
 
@@ -80,21 +80,21 @@ make benchmark          # runs B02 (100k-node IR) and B03 (paired cold/warm edit
 ```
 
 Summary of measured Go 1.27.4 linux/amd64 results (full raw scope and residual gaps in [VERIFICATION_REPORT.md](VERIFICATION_REPORT.md) and [CLAIMS_EVIDENCE.md](CLAIMS_EVIDENCE.md)):
-- **Kernel & oracle**: 5,096 graph cases against independent Floyd-Warshall oracle + 1,000 input permutations + fuzz smoke — PASS.
-- **Go source eval corpus (B04)**: 20 original paired positive/negative/unsupported Go source cases — 8/8 TP, 7/7 TN, 0 FP, 0 FN, 5/5 unsupported constructs (`reflect`, `unsafe`, `cgo`, `channel`, `goroutine`) flagged `INCOMPLETE` (exit 3) — PASS (scoped strictly to declared synthetic corpus).
-- **Incremental correctness (AC-013/014/015)**: 1,000 seeded random edit traces, real Go edits (add/delete/rename/sanitizer/call-edge-delete), policy/build-tag env invalidation, 6 publication crashpoints, and tampered-object quarantine — PASS.
-- **Security ingestion canaries (AC-016)**: `GOPACKAGESDRIVER`, `GOFLAGS=-toolexec`, `//go:generate`, `init()`, `cgo`, root & nested `replace` escapes, symlink escape, `go.work` escape, and localhost HTTP network egress inside Linux `unshare -r -n` — 0 forbidden events observed — PASS.
-- **Targeted mutation campaign (AC-024)**: 9/9 enumerated critical mutants (5 kernel + 4 incremental/policy/frontend security) caught with baseline PASS -> expected failure -> exact restore PASS — PASS.
-- **Vulnerability scan**: `govulncheck@v1.10.0` on Go 1.27.4 + `golang.org/x/tools v0.53.0` — 0 vulnerabilities — PASS.
-- **Controlled benchmarks**: B02 (50 runs, 100k nodes / 200k edges / 1 origin, `GOMAXPROCS=2`) achieved p95 **3.93s** (target `<=10s`) and peak RSS **198 MiB** (target `<=1 GB`) — **target met**. B03 (50 paired runs, 200 leaves, 10% leaf edits) achieved **50/50 exact warm == cold semantic equality** and **90.1% summary reuse** (`192/213`), with end-to-end median warm/cold ratio **0.998** (**target `<=0.50` NOT MET** at 200-function scale because whole-module `packages.Load` and per-object `fsync` on WSL2 virtual disk exceed summary recomputation savings).
+- **Kernel & oracle**: 5,096 graph cases against independent Floyd-Warshall oracle + 1,000 input permutations + 10s fuzz smoke (`402k` execs, 0 crashes) — PASS.
+- **Go source eval corpus (B04) & semantics**: 20 original paired positive/negative/unsupported Go source cases — 8/8 TP, 7/7 TN, 0 FP, 0 FN, 5/5 unsupported constructs (`reflect`, `unsafe`, `cgo`, `channel`, `goroutine`) flagged `INCOMPLETE` (exit 3), plus 15-case adversarial Go language construct suite (generics, init globals, defer closures, pointer in/out & `**T`, by-value structs, bound/promoted methods) — PASS (scoped strictly to declared synthetic fixtures).
+- **Incremental correctness (AC-013/014/015)**: 1,000 seeded random edit traces, real Go edits (add/delete/rename/sanitizer/call-edge-delete/sibling-caller/closure/line-shift), policy/build-tag/globals-init env invalidation, 9 publication crashpoints (object, manifest, index), and tampered object/manifest quarantine — PASS.
+- **Security ingestion & report checks (AC-016/018/027)**: `GOPACKAGESDRIVER`, `GOFLAGS=-toolexec`, `//go:generate`, `init()`, `cgo`, root & nested `replace` escapes, symlink escape, `go.work` escape, ancestor-symlink `--output`/`--cache-dir` rejection, localhost HTTP network egress blocked inside Linux `unshare -r -n` / read-only `bwrap --unshare-net` (0 forbidden events), and offline validation against pinned OASIS SARIF v2.1.0 JSON Schema (`spec/sarif-schema-2.1.0.json`) — PASS.
+- **Targeted mutation campaign (AC-024)**: 10/10 enumerated critical mutants (`M01`–`M05` kernel + `M06`–`M10` incremental/early-cutoff/policy/frontend security) caught with baseline PASS -> expected failure -> exact restore PASS — PASS.
+- **Vulnerability scan**: `govulncheck@v1.10.0` (DB 2026-12-04) on Go 1.27.4 + `golang.org/x/tools v0.53.0` — 0 vulnerabilities — PASS.
+- **Controlled benchmarks (WSL2 Linux ext4, `GOMAXPROCS=2`)**: B02 (50 runs, 100k nodes / 200k edges / 1 origin) achieved p95 **0.73s** (target `<=10s`) and peak RSS **193 MiB** (target `<=1 GB`) — **PASS**. B03 (50 paired runs, 200 leaves, 10% leaf edits alternating 25 body-constant early-cutoff + 25 semantic flow-removing edits) achieved **50/50 exact warm == cold semantic equality**, **90.1%–90.6% summary reuse (`192–193/213`)**, and combined median warm/cold ratio **0.4625** (`<=0.50` **target met**; body-constant median `0.2013`, semantic-change median `0.5209`, combined bootstrap 95% CI `[0.2104, 0.5078]`, host vs 2vCPU/4GB target & ext4 vs 9p disclosed).
 
 ## Boundaries & residual gaps
 
 - Path-insensitive, context-insensitive possible-flow analysis; witnesses are abstract paths, not confirmed exploits.
 - Reflection, `unsafe`, `cgo`, assembly, channels, goroutines, unbounded dynamic calls, and unmodelled external calls are explicitly marked `INCOMPLETE` (exit 3), never silently treated as safe.
 - Local `go test -race` was not executed on the local WSL2 workstation (no local `gcc` installed); race detection runs in GitHub Actions `ubuntu-latest` CI.
-- Storage budget monitoring (`scripts/disk_budget.py`) reports ~350 MB << 12 GB growth stop << 15 GB ceiling, but polling is not a kernel-enforced filesystem quota (`HA-004`).
-- Adversarial review was performed sequentially within the same agent session/model family, not by an independent external auditor.
+- Storage budget monitoring (`scripts/disk_budget.py`) reports ~880 MB combined (workspace + owned cache + Go 1.27.4 toolchain) << 12 GB growth stop << 15 GB ceiling, but polling is not a kernel-enforced filesystem quota (`HA-004`).
+- Adversarial reviews were performed sequentially within autonomous agent sessions (disclosed correlated review), not by an independent external auditor.
 
 See [SECURITY.md](SECURITY.md) and [LIMITATIONS.md](LIMITATIONS.md).
 
@@ -112,8 +112,8 @@ evals/             Independent labelled 20-case Go source corpus and runner (B04
 benchmarks/        Controlled B02/B03 benchmark runner and raw JSONL samples
 examples/          Original synthetic IR graph and Go agent-tool fixtures
 tests/             Real CLI kernel integration and full v1 acceptance suites
-scripts/           Oracle, 9-mutant control, evidence capture, clean-verify, public audit
-spec/              Locked v1 acceptance criteria (28 ACs) and contract hashes
+scripts/           Oracle, 10-mutant control, SARIF schema validator, evidence capture, clean-verify, public audit
+spec/              Locked v1 acceptance criteria (28 ACs), contract hashes, pinned OASIS SARIF 2.1.0 schema
 docs/              ADRs, demo flows, and reproducible evidence records
 ```
 

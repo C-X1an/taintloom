@@ -67,7 +67,7 @@ type FlowEdge struct {
 	Category string        `json:"category"`
 	FromSlot string        `json:"from_slot"`
 	ToSlot   string        `json:"to_slot"`
-	Steps    []WitnessStep `json:"steps"`
+	Steps    []WitnessStep `json:"steps,omitempty"`
 }
 
 // SinkEdge records an input-slot reaching a sink inside a function (or callee).
@@ -423,13 +423,13 @@ func dedupSinks(in []SinkEdge) []SinkEdge {
 func (s *FuncSummary) Digest() string {
 	h := sha256.New()
 	for _, o := range s.Origins {
-		fmt.Fprintf(h, "O|%s|%s|%s:%d:%d|%s\n", o.Category, o.TargetSlot, o.Source.File, o.Source.Line, o.Source.Col, o.Source.Symbol)
+		fmt.Fprintf(h, "O|%s|%s|%s:%d:%d|%s|%d\n", o.Category, o.TargetSlot, o.Source.File, o.Source.Line, o.Source.Col, o.Source.Symbol, len(o.Steps))
 	}
 	for _, f := range s.Flows {
 		fmt.Fprintf(h, "F|%s|%s->%s\n", f.Category, f.FromSlot, f.ToSlot)
 	}
 	for _, k := range s.Sinks {
-		fmt.Fprintf(h, "S|%s|%s->%s|%s:%d:%d\n", k.Category, k.FromSlot, k.Sink.Symbol, k.Sink.File, k.Sink.Line, k.Sink.Col)
+		fmt.Fprintf(h, "S|%s|%s->%s|%s:%d:%d|%d\n", k.Category, k.FromSlot, k.Sink.Symbol, k.Sink.File, k.Sink.Line, k.Sink.Col, len(k.Steps))
 	}
 	for _, fn := range s.Findings {
 		fmt.Fprintf(h, "X|%s|%d\n", fn.ID, len(fn.Witness))

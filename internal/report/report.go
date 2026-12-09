@@ -4,7 +4,9 @@ package report
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/url"
 	"path"
 	"sort"
 	"strings"
@@ -13,6 +15,9 @@ import (
 	"github.com/C-X1an/taintloom/internal/incremental"
 	"github.com/C-X1an/taintloom/internal/summary"
 )
+
+// ErrOutputBudgetTooSmall is returned when maxBytes is smaller than the minimal valid report envelope.
+var ErrOutputBudgetTooSmall = errors.New("max-output-bytes is smaller than minimal valid report envelope")
 
 const (
 	ReportSchemaVersion = 1
@@ -219,7 +224,13 @@ func renderCapped(
 	rep.Diagnostics = []frontend.Diagnostic{{Code: "output_budget", Message: "output truncated"}}
 	rep.Reasons = []string{"output_budget"}
 	b, err := render(rep)
-	return b, rep, err
+	if err != nil {
+		return nil, rep, err
+	}
+	if len(b) > maxBytes {
+		return nil, rep, ErrOutputBudgetTooSmall
+	}
+	return b, rep, nil
 }
 
 // NormalizeEmptySlices guarantees JSON arrays serialize as [] instead of null.
@@ -268,7 +279,12 @@ func SafeRelativeURI(raw string) string {
 	if out == "" {
 		return "unknown"
 	}
-	return out
+	// Percent-encode each POSIX path segment per RFC 3986 (required by OASIS SARIF 2.1.0 uri-reference).
+	segs := strings.Split(out, "/")
+	for i, seg := range segs {
+		segs[i] = url.PathEscape(seg)
+	}
+	return strings.Join(segs, "/")
 }
 
 func addUniqueSorted(in []string, val string) []string {

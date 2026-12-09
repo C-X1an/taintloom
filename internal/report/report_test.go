@@ -193,6 +193,18 @@ func TestOutputByteCapDeterministicAC027(t *testing.T) {
 			if err != nil || !bytes.Equal(b1, b2) {
 				t.Fatal("capped output is non-deterministic")
 			}
+			// Impossibly tiny byte ceiling must fail explicitly rather than violating ceiling.
+			if _, _, err := tc.fn(rep, 50); err != ErrOutputBudgetTooSmall {
+				t.Fatalf("expected ErrOutputBudgetTooSmall for tiny cap, got %v", err)
+			}
 		})
+	}
+
+	// RFC 3986 percent-encoding of spaces and unsafe characters in SafeRelativeURI.
+	if got := SafeRelativeURI("dir with space/bad<file>.go"); got != "dir%20with%20space/bad%3Cfile%3E.go" {
+		t.Fatalf("unexpected SafeRelativeURI: %q", got)
+	}
+	if got := SafeRelativeURI("cmd/app/main.go"); got != "cmd/app/main.go" {
+		t.Fatalf("clean POSIX path altered: %q", got)
 	}
 }

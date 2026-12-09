@@ -166,7 +166,8 @@ func Analyze(ctx context.Context, lp *frontend.LoweredProgram, pol policy.Policy
 
 	res.Stats.Work = work
 
-	// Aggregate findings and diagnostics deterministically across all module functions.
+	// Aggregate findings and diagnostics deterministically across all module functions,
+	// plus package-init global variable flows (var G = src; func init() { G = src }).
 	var allFindings []SourceFinding
 	for _, id := range lp.SortedFuncIDs {
 		s := res.Summaries[id]
@@ -176,6 +177,7 @@ func Analyze(ctx context.Context, lp *frontend.LoweredProgram, pol policy.Policy
 		allFindings = append(allFindings, s.Findings...)
 		res.Diagnostics = append(res.Diagnostics, s.Diagnostics...)
 	}
+	allFindings = append(allFindings, collectInitGlobalFindings(lp.SortedFuncIDs, res.Summaries)...)
 	res.Findings = DeduplicateAndSortFindings(allFindings)
 	res.Diagnostics = frontend.SortDiagnostics(res.Diagnostics)
 
@@ -247,7 +249,7 @@ func computeFuncSummary(
 	}
 
 	// Step 1: Intra-procedural points-to / allocation-site abstraction (depth <= 2 + '*').
-	pts, closureOf := computeLocalPointsTo(fn)
+	pts, memPts, closureOf := computeLocalPointsTo(fn)
 
 	// Step 2: Build local value/heap flow graph.
 	adj := map[string][]localEdge{}
@@ -274,23 +276,31 @@ func computeFuncSummary(
 	outputSlots := map[string]bool{}
 	allMemLocs := map[string]bool{}
 
-	// Register parameter slots.
+	// Register parameter slots (pointers may be mutated by callee -> also outputSlots).
 	for i, p := range fn.Params {
 		slot := paramSlot(fu.HasReceiver, i)
 		inNode := "loc:" + slot
 		inputSlots[slot] = true
+		outputSlots[slot] = true
 		allMemLocs[slot] = true
 		addEdge(inNode, valNode(p), makeStep(fu.ID, lp.SpanForPos(p.Pos()), "param", slot), nil)
 	}
 
-	// Discover all heap field slots touched by parameters, globals, or allocs.
+	// Register captured closure FreeVars as both input and output slots (e.g. defer
+	// closures mutating named return values or reading captured outer variables).
+	for i, fv := range fn.FreeVars {
+		slot := fmt.Sprintf("freevar:%d", i)
+		inputSlots[slot] = true
+		outputSlots[slot] = true
+		allMemLocs[slot] = true
+		addEdge("loc:"+slot, valNode(fv), makeStep(fu.ID, lp.SpanForPos(fv.Pos()), "freevar", fv.Name()), nil)
+	}
+
+	// Discover all heap field slots touched by parameters, globals, freevars, or allocs.
 	for _, locs := range pts {
 		for l := range locs {
 			allMemLocs[l] = true
-			if strings.HasPrefix(l, "param:") {
-				inputSlots[l] = true
-				outputSlots[l] = true
-			} else if strings.HasPrefix(l, "global:") {
+			if isExternalSlot(l) {
 				inputSlots[l] = true
 				outputSlots[l] = true
 			}
@@ -392,6 +402,17 @@ func computeFuncSummary(
 					}
 				}
 
+			case *ssa.FieldAddr:
+				if len(pts[ins.X]) == 0 {
+					fname := structFieldName(ins.X.Type(), ins.Field)
+					addEdge(valNode(ins.X), valNode(ins), makeStep(fu.ID, span, "field_addr", fname), nil)
+				}
+
+			case *ssa.IndexAddr:
+				if len(pts[ins.X]) == 0 {
+					addEdge(valNode(ins.X), valNode(ins), makeStep(fu.ID, span, "index_addr", "[]"), nil)
+				}
+
 			case *ssa.Field:
 				dst := valNode(ins)
 				fname := structFieldName(ins.X.Type(), ins.Field)
@@ -400,6 +421,10 @@ func computeFuncSummary(
 				hasFieldSlot := false
 				for _, loc := range locs {
 					fslot := JoinFieldPath(loc, fname)
+					if isExternalSlot(loc) {
+						allMemLocs[fslot] = true
+						inputSlots[fslot] = true
+					}
 					if allMemLocs[fslot] {
 						hasFieldSlot = true
 					}
@@ -420,7 +445,12 @@ func computeFuncSummary(
 				st := makeStep(fu.ID, span, "index", "[]")
 				locs := sortedSet(pts[ins.X])
 				for _, loc := range locs {
-					linkWildcardRead(JoinFieldPath(loc, "[]"), dst, st)
+					elem := JoinFieldPath(loc, "[]")
+					if isExternalSlot(loc) {
+						allMemLocs[elem] = true
+						inputSlots[elem] = true
+					}
+					linkWildcardRead(elem, dst, st)
 				}
 				addEdge(valNode(ins.X), dst, st, nil)
 
@@ -429,7 +459,12 @@ func computeFuncSummary(
 				st := makeStep(fu.ID, span, "map_lookup", "[]")
 				locs := sortedSet(pts[ins.X])
 				for _, loc := range locs {
-					linkWildcardRead(JoinFieldPath(loc, "[]"), dst, st)
+					elem := JoinFieldPath(loc, "[]")
+					if isExternalSlot(loc) {
+						allMemLocs[elem] = true
+						inputSlots[elem] = true
+					}
+					linkWildcardRead(elem, dst, st)
 				}
 				if ins.CommaOk {
 					// Tuple (val, ok): connect to extract 0 as well as value node.
@@ -500,22 +535,12 @@ func computeFuncSummary(
 				}
 
 			case *ssa.Call:
-				handleCall(lp, fu, ins, ins, pol, summaries, pts, closureOf, allMemLocs, outputSlots, valNode, callRetNode, addEdge, &origins, &sinks, &out.Diagnostics)
+				handleCall(lp, fu, ins, ins, pol, summaries, pts, memPts, closureOf, allMemLocs, inputSlots, outputSlots, valNode, callRetNode, addEdge, &origins, &sinks, &out.Diagnostics)
 
 			case *ssa.Defer:
-				handleCall(lp, fu, ins, nil, pol, summaries, pts, closureOf, allMemLocs, outputSlots, valNode, callRetNode, addEdge, &origins, &sinks, &out.Diagnostics)
+				handleCall(lp, fu, ins, nil, pol, summaries, pts, memPts, closureOf, allMemLocs, inputSlots, outputSlots, valNode, callRetNode, addEdge, &origins, &sinks, &out.Diagnostics)
 			}
 		}
-	}
-
-	// Also propagate captured FreeVars for closures (closures receive captured vars as
-	// synthetic extra input slots or via parent call; freevar reads from enclosing scope
-	// are linked when the closure is called).
-	for i, fv := range fn.FreeVars {
-		slot := fmt.Sprintf("freevar:%d", i)
-		inputSlots[slot] = true
-		allMemLocs[slot] = true
-		addEdge("loc:"+slot, valNode(fv), makeStep(fu.ID, lp.SpanForPos(fv.Pos()), "freevar", fv.Name()), nil)
 	}
 
 	// Sort adjacency lists deterministically.
@@ -605,12 +630,10 @@ func computeFuncSummary(
 				if _, ok := prevNode[outNode]; !ok {
 					continue
 				}
-				steps := reconstructSteps(startNode, outNode, prevNode, prevStep)
 				out.Flows = append(out.Flows, FlowEdge{
 					Category: cat,
 					FromSlot: inSlot,
 					ToSlot:   outSlot,
-					Steps:    steps,
 				})
 			}
 			for _, nid := range reached {
@@ -642,8 +665,10 @@ func handleCall(
 	pol policy.Policy,
 	summaries map[string]*FuncSummary,
 	pts map[ssa.Value]map[string]bool,
+	memPts map[string]map[string]bool,
 	closureOf map[ssa.Value]*ssa.MakeClosure,
 	allMemLocs map[string]bool,
+	inputSlots map[string]bool,
 	outputSlots map[string]bool,
 	valNode func(ssa.Value) string,
 	callRetNode func(ssa.Value, int) string,
@@ -745,16 +770,22 @@ func handleCall(
 	// Resolve callee targets.
 	var targets []string
 	var matchedClosure *ssa.MakeClosure
+	if mc, ok := closureOf[cc.Value]; ok && mc != nil {
+		matchedClosure = mc
+	}
 	if sc := cc.StaticCallee(); sc != nil {
-		// Ignore Go's synthetic package initializer calls (e.g. fmt.init called inside pkg.init).
+		// Ignore Go's synthetic calls to external (stdlib/third-party) package initializers
+		// (e.g. fmt.init called inside pkg.init), while keeping in-module package init calls.
 		if fu.Fn.Synthetic != "" && sc.Name() == "init" {
-			return
+			cid := frontend.CanonicalSSAFunc(sc)
+			if _, inMod := lp.Funcs[cid]; !inMod {
+				return
+			}
 		}
 		targets = []string{frontend.CanonicalSSAFunc(sc)}
-	} else if mc, ok := closureOf[cc.Value]; ok && mc != nil {
-		if cf, ok := mc.Fn.(*ssa.Function); ok {
+	} else if matchedClosure != nil {
+		if cf, ok := matchedClosure.Fn.(*ssa.Function); ok {
 			targets = []string{frontend.CanonicalSSAFunc(cf)}
-			matchedClosure = mc
 		}
 	} else {
 		// Interface invoke or indirect function variable call: use RTA targets.
@@ -923,7 +954,7 @@ func handleCall(
 		// 2. Instantiate in-module callee summary (interprocedural composition without
 		// cross-return confusion, AC-010/AC-011).
 		if calleeSum, inMod := summaries[target]; inMod && calleeSum != nil {
-			instantiateSummary(fu.ID, target, span, calleeSum, matchedClosure, callVal, resCount, argValFor, retNodeFor, pts, allMemLocs, outputSlots, valNode, addEdge, origins, sinks)
+			instantiateSummary(fu.ID, target, span, calleeSum, matchedClosure, callVal, resCount, argValFor, retNodeFor, pts, memPts, allMemLocs, inputSlots, outputSlots, valNode, addEdge, origins, sinks)
 			continue
 		}
 
@@ -982,13 +1013,89 @@ func instantiateSummary(
 	argValFor func(int) ssa.Value,
 	retNodeFor func(int) string,
 	pts map[ssa.Value]map[string]bool,
+	memPts map[string]map[string]bool,
 	allMemLocs map[string]bool,
+	inputSlots map[string]bool,
 	outputSlots map[string]bool,
 	valNode func(ssa.Value) string,
 	addEdge func(from, to string, step WitnessStep, blocked map[string]bool),
 	origins *[]localOrigin,
 	sinks *[]localSink,
 ) {
+	// resolveFieldOnLoc resolves fpath (possibly starting with pointer-deref "*")
+	// relative to baseLoc in the caller's points-to graph.
+	var resolveFieldOnLoc func(baseLoc, fpath string, isOutput bool, depth int) []string
+	resolveFieldOnLoc = func(baseLoc, fpath string, isOutput bool, depth int) []string {
+		if depth > 4 {
+			return nil
+		}
+		if fpath == "" {
+			allMemLocs[baseLoc] = true
+			if isExternalSlot(baseLoc) {
+				if isOutput {
+					outputSlots[baseLoc] = true
+				} else {
+					inputSlots[baseLoc] = true
+				}
+			}
+			return []string{"loc:" + baseLoc}
+		}
+		if fpath == "*" || strings.HasPrefix(fpath, "*.") {
+			rest := ""
+			if strings.HasPrefix(fpath, "*.") {
+				rest = fpath[2:]
+			}
+			if derefs := sortedSet(memPts[baseLoc]); len(derefs) > 0 {
+				var out []string
+				for _, dl := range derefs {
+					out = append(out, resolveFieldOnLoc(dl, rest, isOutput, depth+1)...)
+				}
+				return out
+			}
+		}
+		mSlot := JoinFieldPath(baseLoc, fpath)
+		allMemLocs[mSlot] = true
+		if isExternalSlot(mSlot) {
+			if isOutput {
+				outputSlots[mSlot] = true
+			} else {
+				inputSlots[mSlot] = true
+			}
+		}
+		return []string{"loc:" + mSlot}
+	}
+
+	mapValueSlot := func(v ssa.Value, fpath string, isOutput bool) []string {
+		if v == nil {
+			return nil
+		}
+		locs := sortedSet(pts[v])
+		if fpath == "" {
+			if isOutput {
+				if len(locs) > 0 {
+					var mapped []string
+					for _, loc := range locs {
+						mapped = append(mapped, resolveFieldOnLoc(loc, "", true, 0)...)
+					}
+					return mapped
+				}
+				return []string{valNode(v)}
+			}
+			// Input read of bare slot: include both SSA value and pointed-to cell(s)
+			// so pointer parameters (&s) and captured closure cells flow cleanly.
+			mapped := []string{valNode(v)}
+			for _, loc := range locs {
+				mapped = append(mapped, resolveFieldOnLoc(loc, "", false, 0)...)
+			}
+			return mapped
+		}
+		var mapped []string
+		for _, loc := range locs {
+			mapped = append(mapped, resolveFieldOnLoc(loc, fpath, isOutput, 0)...)
+		}
+		return mapped
+	}
+
 	// Map a callee slot ("param:0", "param:0#Field", "ret:0", "ret:0#Field", "global:...", "freevar:i")
 	// to caller graph node(s).
 	mapSlot := func(slot string, isOutput bool) []string {
@@ -998,6 +1105,8 @@ func instantiateSummary(
 			allMemLocs[slot] = true
 			if isOutput {
 				outputSlots[slot] = true
+			} else {
+				inputSlots[slot] = true
 			}
 			return []string{"loc:" + slot}
 
@@ -1006,23 +1115,7 @@ func instantiateSummary(
 			if _, err := fmt.Sscanf(root, "param:%d", &pidx); err != nil {
 				return nil
 			}
-			av := argValFor(pidx)
-			if av == nil {
-				return nil
-			}
-			if fpath == "" {
-				return []string{valNode(av)}
-			}
-			var mapped []string
-			for _, loc := range sortedSet(pts[av]) {
-				mSlot := JoinFieldPath(loc, fpath)
-				allMemLocs[mSlot] = true
-				if isOutput && (strings.HasPrefix(mSlot, "param:") || strings.HasPrefix(mSlot, "global:")) {
-					outputSlots[mSlot] = true
-				}
-				mapped = append(mapped, "loc:"+mSlot)
-			}
-			return mapped
+			return mapValueSlot(argValFor(pidx), fpath, isOutput)
 
 		case strings.HasPrefix(root, "freevar:"):
 			if mc == nil {
@@ -1032,17 +1125,7 @@ func instantiateSummary(
 			if _, err := fmt.Sscanf(root, "freevar:%d", &fidx); err != nil || fidx < 0 || fidx >= len(mc.Bindings) {
 				return nil
 			}
-			bv := mc.Bindings[fidx]
-			if fpath == "" {
-				return []string{valNode(bv)}
-			}
-			var mapped []string
-			for _, loc := range sortedSet(pts[bv]) {
-				mSlot := JoinFieldPath(loc, fpath)
-				allMemLocs[mSlot] = true
-				mapped = append(mapped, "loc:"+mSlot)
-			}
-			return mapped
+			return mapValueSlot(mc.Bindings[fidx], fpath, isOutput)
 
 		case strings.HasPrefix(root, "ret:"):
 			var ridx int
@@ -1096,21 +1179,6 @@ func instantiateSummary(
 	}
 
 	// 2. Instantiate callee Flows (category-specific edges!) into caller.
-	// Group by (FromSlot, ToSlot) across categories to check which categories flow.
-	allCats := map[string]bool{}
-	pairCats := map[[2]string]map[string]bool{}
-	for _, fl := range sum.Flows {
-		allCats[fl.Category] = true
-		k := [2]string{fl.FromSlot, fl.ToSlot}
-		if pairCats[k] == nil {
-			pairCats[k] = map[string]bool{}
-		}
-		pairCats[k][fl.Category] = true
-	}
-	// Create an edge per (FromSlot, ToSlot) allowing ONLY the categories present in sum.Flows!
-	// We represent "only allow C" via blocked = complement(C) or direct per-category check.
-	// Using a special marker `only:<cat>` in blocked? Even cleaner: add one edge per flow
-	// with blocked = {"__allow_only__": true, cat: false} — let's use exact allow-only in bfsLocal!
 	for _, fl := range sum.Flows {
 		srcs := mapSlot(fl.FromSlot, false)
 		dsts := mapSlot(fl.ToSlot, true)
@@ -1118,6 +1186,41 @@ func instantiateSummary(
 		for _, sn := range srcs {
 			for _, dn := range dsts {
 				addEdge(sn, dn, callStep, allowOnly)
+			}
+		}
+		// Forward field-tracked sub-locations across bare param:k -> ret:j identity/generic flows.
+		fRoot, fPath := splitSlotField(fl.FromSlot)
+		tRoot, tPath := splitSlotField(fl.ToSlot)
+		if fPath == "" && tPath == "" && strings.HasPrefix(fRoot, "param:") && strings.HasPrefix(tRoot, "ret:") && callVal != nil {
+			var pidx, ridx int
+			if _, e1 := fmt.Sscanf(fRoot, "param:%d", &pidx); e1 == nil {
+				if _, e2 := fmt.Sscanf(tRoot, "ret:%d", &ridx); e2 == nil {
+					if av := argValFor(pidx); av != nil {
+						argLocs := sortedSet(pts[av])
+						retLocs := sortedSet(pts[callVal])
+						for _, aloc := range argLocs {
+							aRoot, aSub := splitSlotField(aloc)
+							if aSub != "" {
+								continue
+							}
+							cands := sortedSet(allMemLocs)
+							for _, cand := range cands {
+								cRoot, cSub := splitSlotField(cand)
+								if cRoot == aRoot && cSub != "" {
+									for _, rloc := range retLocs {
+										baseRet := rloc
+										if resCount > 1 {
+											baseRet = fmt.Sprintf("%s@%d", rloc, ridx)
+										}
+										dstField := JoinFieldPath(baseRet, cSub)
+										allMemLocs[dstField] = true
+										addEdge("loc:"+cand, "loc:"+dstField, callStep, allowOnly)
+									}
+								}
+							}
+						}
+					}
+				}
 			}
 		}
 	}
@@ -1196,7 +1299,7 @@ func handleBuiltin(
 	}
 }
 
-func computeLocalPointsTo(fn *ssa.Function) (map[ssa.Value]map[string]bool, map[ssa.Value]*ssa.MakeClosure) {
+func computeLocalPointsTo(fn *ssa.Function) (map[ssa.Value]map[string]bool, map[string]map[string]bool, map[ssa.Value]*ssa.MakeClosure) {
 	pts := map[ssa.Value]map[string]bool{}
 	memPts := map[string]map[string]bool{} // points-to stored inside heap/stack slots
 	closureOf := map[ssa.Value]*ssa.MakeClosure{}
@@ -1281,6 +1384,13 @@ func computeLocalPointsTo(fn *ssa.Function) (map[ssa.Value]map[string]bool, map[
 						if addPt(ins, JoinFieldPath(loc, fname)) {
 							changed = true
 						}
+						// If a struct value (e.g. pass-by-value param r Req) was stored
+						// into loc (*t0 = r), propagate field paths onto the source root too.
+						for vloc := range memPts[loc] {
+							if addPt(ins, JoinFieldPath(vloc, fname)) {
+								changed = true
+							}
+						}
 					}
 				case *ssa.IndexAddr:
 					for loc := range pts[ins.X] {
@@ -1334,11 +1444,50 @@ func computeLocalPointsTo(fn *ssa.Function) (map[ssa.Value]map[string]bool, map[
 							}
 						}
 					}
+				case *ssa.MapUpdate:
+					for mloc := range pts[ins.Map] {
+						elem := JoinFieldPath(mloc, "[]")
+						if memPts[elem] == nil {
+							memPts[elem] = map[string]bool{}
+						}
+						for valLoc := range pts[ins.Value] {
+							if !memPts[elem][valLoc] {
+								memPts[elem][valLoc] = true
+								changed = true
+							}
+						}
+					}
+				case *ssa.Lookup:
+					for mloc := range pts[ins.X] {
+						elem := JoinFieldPath(mloc, "[]")
+						for valLoc := range memPts[elem] {
+							if addPt(ins, valLoc) {
+								changed = true
+							}
+						}
+					}
+				case *ssa.Index:
+					for xloc := range pts[ins.X] {
+						elem := JoinFieldPath(xloc, "[]")
+						for valLoc := range memPts[elem] {
+							if addPt(ins, valLoc) {
+								changed = true
+							}
+						}
+					}
 				case *ssa.UnOp:
 					if ins.Op == token.MUL {
+						_, resIsPtr := ins.Type().Underlying().(*types.Pointer)
 						for addrLoc := range pts[ins.X] {
-							for valLoc := range memPts[addrLoc] {
-								if addPt(ins, valLoc) {
+							if len(memPts[addrLoc]) > 0 {
+								for valLoc := range memPts[addrLoc] {
+									if addPt(ins, valLoc) {
+										changed = true
+									}
+								}
+							} else if resIsPtr && isExternalSlot(addrLoc) {
+								// Symbolic dereference of pointer-to-pointer parameter/global/freevar.
+								if addPt(ins, JoinFieldPath(addrLoc, "*")) {
 									changed = true
 								}
 							}
@@ -1356,6 +1505,8 @@ func computeLocalPointsTo(fn *ssa.Function) (map[ssa.Value]map[string]bool, map[
 							targetLoc := loc
 							if strings.HasPrefix(loc, "callalloc:") {
 								targetLoc = fmt.Sprintf("%s@%d", loc, ins.Index)
+							} else if ins.Index != 0 {
+								continue
 							}
 							if addPt(ins, targetLoc) {
 								changed = true
@@ -1367,8 +1518,25 @@ func computeLocalPointsTo(fn *ssa.Function) (map[ssa.Value]map[string]bool, map[
 						if copyPts(ins, ins.Common().Args[0]) {
 							changed = true
 						}
-						if len(ins.Common().Args) > 1 && copyPts(ins, ins.Common().Args[1]) {
-							changed = true
+						if len(ins.Common().Args) > 1 {
+							if copyPts(ins, ins.Common().Args[1]) {
+								changed = true
+							}
+							for dloc := range pts[ins] {
+								delem := JoinFieldPath(dloc, "[]")
+								if memPts[delem] == nil {
+									memPts[delem] = map[string]bool{}
+								}
+								for sloc := range pts[ins.Common().Args[1]] {
+									selem := JoinFieldPath(sloc, "[]")
+									for vl := range memPts[selem] {
+										if !memPts[delem][vl] {
+											memPts[delem][vl] = true
+											changed = true
+										}
+									}
+								}
+							}
 						}
 					}
 				}
@@ -1378,7 +1546,7 @@ func computeLocalPointsTo(fn *ssa.Function) (map[ssa.Value]map[string]bool, map[
 			break
 		}
 	}
-	return pts, closureOf
+	return pts, memPts, closureOf
 }
 
 func bfsLocal(
@@ -1509,6 +1677,155 @@ func anyFieldTracked(locs []string, allMemLocs map[string]bool) bool {
 		}
 	}
 	return false
+}
+
+func isExternalSlot(slot string) bool {
+	return strings.HasPrefix(slot, "param:") || strings.HasPrefix(slot, "global:") || strings.HasPrefix(slot, "freevar:")
+}
+
+func isInitFuncID(id string) bool {
+	return strings.HasSuffix(id, ".init") || strings.Contains(id, ".init#")
+}
+
+func globalSlotsOverlap(a, b string) bool {
+	rA, fA := splitSlotField(a)
+	rB, fB := splitSlotField(b)
+	if rA != rB {
+		return false
+	}
+	if fA == fB {
+		return true
+	}
+	if fA != "" && fB != "" {
+		return FieldPathsOverlap(fA, fB)
+	}
+	return false
+}
+
+// collectInitGlobalFindings connects package-level global initializers (var G = src;
+// func init() { G = src }) to any module function that sinks those globals.
+func collectInitGlobalFindings(sortedFuncIDs []string, summaries map[string]*FuncSummary) []SourceFinding {
+	type globKey struct {
+		cat    string
+		slot   string
+		source Endpoint
+	}
+	initOrigins := map[globKey]OriginFact{}
+	var initGlobalFlows []FlowEdge
+	for _, id := range sortedFuncIDs {
+		if !isInitFuncID(id) {
+			continue
+		}
+		s := summaries[id]
+		if s == nil {
+			continue
+		}
+		for _, o := range s.Origins {
+			if !strings.HasPrefix(o.TargetSlot, "global:") {
+				continue
+			}
+			k := globKey{cat: o.Category, slot: o.TargetSlot, source: o.Source}
+			if cur, exists := initOrigins[k]; !exists || cmpSteps(o.Steps, cur.Steps) < 0 {
+				initOrigins[k] = o
+			}
+		}
+		for _, fl := range s.Flows {
+			if strings.HasPrefix(fl.FromSlot, "global:") && strings.HasPrefix(fl.ToSlot, "global:") {
+				initGlobalFlows = append(initGlobalFlows, fl)
+			}
+		}
+	}
+	if len(initOrigins) == 0 {
+		return nil
+	}
+	sortOriginFacts := func(in []OriginFact) {
+		sort.Slice(in, func(i, j int) bool {
+			a, b := in[i], in[j]
+			if a.Category != b.Category {
+				return a.Category < b.Category
+			}
+			if a.TargetSlot != b.TargetSlot {
+				return a.TargetSlot < b.TargetSlot
+			}
+			if a.Source.Symbol != b.Source.Symbol {
+				return a.Source.Symbol < b.Source.Symbol
+			}
+			if a.Source.File != b.Source.File {
+				return a.Source.File < b.Source.File
+			}
+			if a.Source.Line != b.Source.Line {
+				return a.Source.Line < b.Source.Line
+			}
+			if a.Source.Col != b.Source.Col {
+				return a.Source.Col < b.Source.Col
+			}
+			return cmpSteps(a.Steps, b.Steps) < 0
+		})
+	}
+	// Propagate global->global copies across package init functions to a finite fixed point.
+	for iter := 0; iter < 16 && len(initGlobalFlows) > 0; iter++ {
+		changed := false
+		snapshot := make([]OriginFact, 0, len(initOrigins))
+		for _, o := range initOrigins {
+			snapshot = append(snapshot, o)
+		}
+		sortOriginFacts(snapshot)
+		for _, o := range snapshot {
+			for _, fl := range initGlobalFlows {
+				if fl.Category != o.Category || !globalSlotsOverlap(o.TargetSlot, fl.FromSlot) {
+					continue
+				}
+				k := globKey{cat: o.Category, slot: fl.ToSlot, source: o.Source}
+				cand := OriginFact{
+					Source:     o.Source,
+					Category:   o.Category,
+					TargetSlot: fl.ToSlot,
+					Steps:      o.Steps,
+				}
+				if cur, exists := initOrigins[k]; !exists || cmpSteps(cand.Steps, cur.Steps) < 0 {
+					initOrigins[k] = cand
+					changed = true
+				}
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+
+	sortedInitOrigins := make([]OriginFact, 0, len(initOrigins))
+	for _, orig := range initOrigins {
+		sortedInitOrigins = append(sortedInitOrigins, orig)
+	}
+	sortOriginFacts(sortedInitOrigins)
+
+	var out []SourceFinding
+	for _, id := range sortedFuncIDs {
+		s := summaries[id]
+		if s == nil || len(s.Sinks) == 0 {
+			continue
+		}
+		for _, sk := range s.Sinks {
+			if !strings.HasPrefix(sk.FromSlot, "global:") {
+				continue
+			}
+			for _, orig := range sortedInitOrigins {
+				if orig.Category != sk.Category || !globalSlotsOverlap(orig.TargetSlot, sk.FromSlot) {
+					continue
+				}
+				ruleID := "taintloom/" + orig.Category
+				out = append(out, SourceFinding{
+					ID:       FindingID(ruleID, orig.Category, orig.Source, sk.Sink),
+					RuleID:   ruleID,
+					Category: orig.Category,
+					Source:   orig.Source,
+					Sink:     sk.Sink,
+					Witness:  buildWitness(orig.Steps, sk.Steps, nil),
+				})
+			}
+		}
+	}
+	return out
 }
 
 func sortedSet(m map[string]bool) []string {

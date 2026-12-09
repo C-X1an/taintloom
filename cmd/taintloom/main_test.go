@@ -176,4 +176,41 @@ func main() { sink.Exec(forward(io.Read())) }
 	if code := run(context.Background(), []string{"cache", "clear", "--cache-dir", cacheDir}, &out, &errBuf); code != 0 {
 		t.Fatalf("cache clear failed: %d %s", code, errBuf.String())
 	}
+
+	// 6. Security regression: refuse ancestor symlink redirecting --output or --cache-dir inside sourceRoot.
+	symToSrc := filepath.Join(t.TempDir(), "sym_src")
+	if err := os.Symlink(srcDir, symToSrc); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := run(context.Background(), []string{
+		"analyze", "--root", srcDir, "--policy", polPath, "--no-cache",
+		"--output", filepath.Join(symToSrc, "nested", "escaped.json"),
+	}, &out, &errBuf); code != 2 {
+		t.Fatalf("expected exit 2 for ancestor symlink output escape, got %d", code)
+	}
+	if _, err := os.Stat(filepath.Join(srcDir, "nested", "escaped.json")); err == nil {
+		t.Fatal("SECURITY FAILURE: report written inside sourceRoot via ancestor symlink")
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := run(context.Background(), []string{
+		"analyze", "--root", srcDir, "--policy", polPath,
+		"--cache-dir", filepath.Join(symToSrc, "escaped_cache"),
+	}, &out, &errBuf); code != 2 {
+		t.Fatalf("expected exit 2 for ancestor symlink cache escape, got %d", code)
+	}
+	if _, err := os.Stat(filepath.Join(srcDir, "escaped_cache")); err == nil {
+		t.Fatal("SECURITY FAILURE: cache created inside sourceRoot via ancestor symlink")
+	}
+
+	// 7. Tiny --max-output-bytes below minimal envelope must reject cleanly with exit 2 (never exceed cap).
+	out.Reset()
+	errBuf.Reset()
+	if code := run(context.Background(), []string{
+		"analyze", "--root", srcDir, "--policy", polPath, "--no-cache", "--max-output-bytes", "64",
+	}, &out, &errBuf); code != 2 || out.Len() != 0 {
+		t.Fatalf("expected exit 2 and empty stdout for tiny cap, got code=%d outLen=%d", code, out.Len())
+	}
 }

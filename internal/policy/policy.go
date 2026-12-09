@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 	"unicode/utf8"
 )
 
@@ -57,7 +58,7 @@ func DecodeFile(path string) (Policy, error) {
 	if err != nil || !info.Mode().IsRegular() {
 		return Policy{}, errors.New("policy must be a regular non-symlink file")
 	}
-	f, err := os.Open(path)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return Policy{}, errors.New("cannot open policy file")
 	}

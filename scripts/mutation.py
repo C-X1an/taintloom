@@ -86,6 +86,15 @@ MUTANTS = [
         '_ = target // mutated: skip replace escape check',
         'expected ErrReplaceEscape',
     ),
+    (
+        'M10',
+        'internal/incremental/invalidate.go',
+        './internal/incremental',
+        'TestFastPathEarlyCutoffAndFallbackWarmEqualsCold',
+        'if newSum == nil || oldSum == nil || len(newSum.Diagnostics) > 0 || !summaryInterfaceEqual(oldSum, newSum) {',
+        'if newSum == nil || oldSum == nil || len(newSum.Diagnostics) > 0 || (false && !summaryInterfaceEqual(oldSum, newSum)) {',
+        'WARM != COLD',
+    ),
 ]
 
 
@@ -140,7 +149,7 @@ def main():
             results.append({'id': mid, 'file': relfile, 'test': test, 'status': 'PASS', 'sequence': records})
     payload = {
         'status': 'PASS',
-        'scope': 'nine enumerated critical mutants (5 kernel + 4 incremental/policy/frontend security); no mutation score claim beyond enumerated mutants',
+        'scope': 'ten enumerated critical mutants (5 kernel + 5 incremental/early-cutoff/policy/frontend security); no mutation score claim beyond enumerated mutants',
         'mutants': results,
     }
     (out / 'summary.json').write_text(json.dumps(payload, indent=2) + '\n')

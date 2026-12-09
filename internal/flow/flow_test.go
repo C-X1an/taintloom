@@ -209,6 +209,10 @@ func TestOutputCapDeterministic(t *testing.T) {
 	if err != nil || string(b) != string(b2) {
 		t.Fatal("capped output is not deterministic")
 	}
+	// Impossibly small byte ceiling must return ErrOutputBudgetTooSmall rather than violating cap.
+	if _, _, err := CapJSON(r, 10); err != ErrOutputBudgetTooSmall {
+		t.Fatalf("expected ErrOutputBudgetTooSmall for tiny cap, got %v", err)
+	}
 }
 
 func BenchmarkChain(b *testing.B) {

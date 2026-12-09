@@ -1,4 +1,24 @@
-The initial graph kernel uses only the Go standard library. Original examples,
-tests and documentation are MIT-licensed. Go and future pinned x/tools retain
-their upstream BSD-style licenses. No third-party corpus is vendored in this
-seed. Python verification tools use the standard library. See DEPENDENCIES.md.
+TaintLoom original source code, tests, examples, and documentation are
+MIT-licensed (see LICENSE).
+
+Go, golang.org/x/tools, golang.org/x/mod, and golang.org/x/sync retain their
+upstream BSD-3-Clause / Go BSD-style licenses. Python verification tools use
+only the Python standard library. See DEPENDENCIES.md.
+
+This repository includes the unmodified OASIS Open specification schema file
+`spec/sarif-schema-2.1.0.json` for offline SARIF v2.1.0 validation:
+  Static Analysis Results Interchange Format (SARIF) Version 2.1.0 Errata 01
+  OASIS Standard JSON Schema
+  Source: https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json
+  SHA-256: c3b4bb2d6093897483348925aaa73af03b3e3f4bd4ca38cef26dcb4212a2682e
+  Copyright (c) OASIS Open 2020-2023. All Rights Reserved.
+
+Provided unmodified under the OASIS Intellectual Property Rights (IPR) Policy.
+The schema file may not be modified in any way except as permitted by OASIS.
+This schema and associated information are provided on an "AS IS" basis and
+OASIS DISCLAIMS ALL WARRANTIES, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO ANY WARRANTY THAT THE USE OF THE INFORMATION HEREIN WILL NOT INFRINGE ANY
+OWNERSHIP RIGHTS OR ANY IMPLIED WARRANTIES OF MERCHANTABILITY OR FITNESS FOR
+A PARTICULAR PURPOSE. OASIS AND ITS MEMBERS WILL NOT BE LIABLE FOR ANY DIRECT,
+INDIRECT, SPECIAL, OR CONSEQUENTIAL DAMAGES ARISING OUT OF ANY USE OF THIS
+DOCUMENT OR ANY PART THEREOF.

@@ -143,7 +143,16 @@ def run_b02_cold_ir(binary: str, out_dir: Path, runs_per_seed: int, n_nodes: int
     }
 
 
-def leaf_source(i: int, suffix: str) -> str:
+def leaf_source(i: int, suffix: str, semantic_clean: bool = False) -> str:
+    if semantic_clean:
+        return (
+            f"package leaves\n\n"
+            f"type State{i} struct {{ A, B, C, D, E, F string }}\n\n"
+            f"func Leaf{i}(a, b, c, d string, mode int) (string, string) {{\n"
+            f"\t_, _, _, _, _ = a, b, c, d, mode\n"
+            f"\treturn \"sanitized1{suffix}\", \"sanitized2{suffix}\"\n"
+            f"}}\n"
+        )
     return (
         f"package leaves\n\n"
         f"type State{i} struct {{ A, B, C, D, E, F string }}\n\n"
@@ -174,7 +183,7 @@ def leaf_source(i: int, suffix: str) -> str:
     )
 
 
-def build_incremental_corpus(mod_dir: Path, n_leaves: int, edit_indices: set[int], version_tag: str, update_only_edited: bool = False) -> None:
+def build_incremental_corpus(mod_dir: Path, n_leaves: int, edit_indices: set[int], version_tag: str, update_only_edited: bool = False, semantic_edit: bool = False) -> None:
     """Build a realistic 3-category Go module with n_leaves leaf functions + callers."""
     if not update_only_edited:
         (mod_dir / "go.mod").write_text("module example.org/benchinc\n\ngo 1.26.0\n")
@@ -213,7 +222,7 @@ def build_incremental_corpus(mod_dir: Path, n_leaves: int, edit_indices: set[int
     else:
         # Realistic developer edit: modify ONLY the selected 10% leaf files on disk.
         for i in sorted(edit_indices):
-            (mod_dir / f"leaves/leaf_{i:03d}.go").write_text(leaf_source(i, f"_{version_tag}"))
+            (mod_dir / f"leaves/leaf_{i:03d}.go").write_text(leaf_source(i, f"_{version_tag}", semantic_clean=semantic_edit))
 
 
 def norm_rep(stdout: str) -> str:
@@ -270,10 +279,12 @@ def run_b03_incremental(binary: str, out_dir: Path, runs_per_seed: int, n_leaves
                     )
                     assert base_p.returncode == 1, base_p.stderr
 
-                    # Apply 10% leaf-function edits (only rewriting the 10% edited files)!
+                    # Apply 10% leaf-function edits (alternating body-only early-cutoff edits on even runs
+                    # and semantic flow-removing edits on odd runs so both Phase 1 & Phase 2 are measured!).
                     k_edit = max(1, n_leaves // 10)
                     edited = set(rng.sample(range(n_leaves), k_edit))
-                    build_incremental_corpus(mod_dir, n_leaves, edited, f"v{seed}_{run_idx}", update_only_edited=True)
+                    is_semantic = (run_idx % 2 == 1)
+                    build_incremental_corpus(mod_dir, n_leaves, edited, f"v{seed}_{run_idx}", update_only_edited=True, semantic_edit=is_semantic)
 
                     # Randomize cold vs warm execution order!
                     order = ["cold", "warm"] if rng.random() < 0.5 else ["warm", "cold"]
@@ -304,6 +315,7 @@ def run_b03_incremental(binary: str, out_dir: Path, runs_per_seed: int, n_leaves
                     rec = {
                         "seed": seed,
                         "run": run_idx,
+                        "edit_kind": "semantic_flow_change" if is_semantic else "body_constant_edit",
                         "order": order,
                         "n_leaves": n_leaves,
                         "edited_leaves": len(edited),
@@ -366,7 +378,7 @@ def main() -> int:
     ok = True
     if "B02" in summary and not summary["B02"]["target_met"]:
         ok = False
-    if "B03" in summary and not summary["B03"]["all_semantic_equal"]:
+    if "B03" in summary and not summary["B03"]["target_met"]:
         ok = False
     return 0 if ok else 1
 

@@ -56,28 +56,35 @@ type LoadedPackages struct {
 // ResolveTrustedGo locates the installed trusted Go binary and verifies it is
 // outside the untrusted target snapshot.
 func ResolveTrustedGo(requested, snapRoot string) (string, string, error) {
+	goBin, goRoot, _, err := ResolveTrustedGoInfo(requested, snapRoot)
+	return goBin, goRoot, err
+}
+
+// ResolveTrustedGoInfo locates the installed trusted Go binary outside snapRoot
+// and returns (absGoBin, GOROOT, GOVERSION) in a single subprocess query.
+func ResolveTrustedGoInfo(requested, snapRoot string) (string, string, string, error) {
 	goBin := requested
 	if goBin == "" {
 		var err error
 		goBin, err = exec.LookPath("go")
 		if err != nil {
-			return "", "", fmt.Errorf("trusted go binary not found: %w", err)
+			return "", "", "", fmt.Errorf("trusted go binary not found: %w", err)
 		}
 	}
 	absGo, err := filepath.EvalSymlinks(goBin)
 	if err != nil {
-		return "", "", fmt.Errorf("cannot resolve go binary: %w", err)
+		return "", "", "", fmt.Errorf("cannot resolve go binary: %w", err)
 	}
 	st, err := os.Stat(absGo)
 	if err != nil || !st.Mode().IsRegular() {
-		return "", "", errors.New("go binary is not a regular file")
+		return "", "", "", errors.New("go binary is not a regular file")
 	}
 	if snapRoot != "" {
 		if rel, err := filepath.Rel(snapRoot, absGo); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-			return "", "", errors.New("refusing go binary located inside target source root")
+			return "", "", "", errors.New("refusing go binary located inside target source root")
 		}
 	}
-	// Resolve GOROOT from trusted binary with minimal safe env.
+	// Resolve GOROOT and GOVERSION from trusted binary with minimal safe env in one call.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, absGo, "env", "GOROOT", "GOVERSION")
@@ -90,13 +97,17 @@ func ResolveTrustedGo(requested, snapRoot string) (string, string, error) {
 	}
 	out, err := cmd.Output()
 	if err != nil {
-		return "", "", fmt.Errorf("failed to query trusted go env: %w", err)
+		return "", "", "", fmt.Errorf("failed to query trusted go env: %w", err)
 	}
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	if len(lines) < 2 {
-		return "", "", errors.New("unexpected go env output")
+		return "", "", "", errors.New("unexpected go env output")
 	}
-	return absGo, strings.TrimSpace(lines[0]), nil
+	goVer := strings.TrimSpace(lines[1])
+	if goVer == "" {
+		goVer = runtime.Version()
+	}
+	return absGo, strings.TrimSpace(lines[0]), goVer, nil
 }
 
 // QueryGoVersion queries the exact GOVERSION of absGo.
@@ -149,7 +160,7 @@ func ProbeLinuxNetNS(ctx context.Context) (string, string, error) {
 	}
 	if bwrapPath, err := exec.LookPath("bwrap"); err == nil {
 		pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		cmd := exec.CommandContext(pctx, bwrapPath, "--unshare-net", "--dev-bind", "/", "/", "--", "true")
+		cmd := exec.CommandContext(pctx, bwrapPath, "--unshare-net", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--", "true")
 		cmd.Env = []string{"PATH=/usr/bin:/bin"}
 		runErr := cmd.Run()
 		cancel()
@@ -169,11 +180,10 @@ func Load(ctx context.Context, snap *Snapshot, opts LoadOptions) (*LoadedPackage
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	goBin, goRoot, err := ResolveTrustedGo(opts.GoBin, snap.RootAbs)
+	goBin, goRoot, goVer, err := ResolveTrustedGoInfo(opts.GoBin, snap.RootAbs)
 	if err != nil {
 		return nil, err
 	}
-	goVer := QueryGoVersion(goBin)
 
 	goos := opts.GOOS
 	if goos == "" {
@@ -246,7 +256,18 @@ func Load(ctx context.Context, snap *Snapshot, opts LoadOptions) (*LoadedPackage
 		shimPath := filepath.Join(shimDir, "go")
 		var shimBody string
 		if isolationMode == "linux_netns_bwrap" {
-			shimBody = fmt.Sprintf("#!/bin/sh\nexec '%s' --unshare-net --dev-bind / / -- '%s' \"$@\"\n", isoBin, goBin)
+			// Mount root filesystem read-only and allow writes ONLY to owned cache/tmp/home directories.
+			writableDirs := []string{ownedHome, ownedSubTmp, goCache, goModCache}
+			var binds strings.Builder
+			for _, wd := range writableDirs {
+				absWD, aerr := filepath.Abs(wd)
+				if aerr != nil || strings.ContainsAny(absWD, "'\n\r\x00") {
+					return nil, errors.New("unsafe characters in sandbox bind path")
+				}
+				_ = os.MkdirAll(absWD, 0700)
+				fmt.Fprintf(&binds, " --bind '%s' '%s'", absWD, absWD)
+			}
+			shimBody = fmt.Sprintf("#!/bin/sh\nexec '%s' --unshare-net --ro-bind / / --dev /dev --proc /proc%s -- '%s' \"$@\"\n", isoBin, binds.String(), goBin)
 		} else {
 			shimBody = fmt.Sprintf("#!/bin/sh\nexec '%s' -r -n -- '%s' \"$@\"\n", isoBin, goBin)
 		}
