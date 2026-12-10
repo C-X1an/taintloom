@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/C-X1an/taintloom/internal/frontend"
 	"github.com/C-X1an/taintloom/internal/policy"
@@ -837,4 +838,443 @@ func TestCacheOpenRejectsSymlinkAncestorOverlap(t *testing.T) {
 	if _, statErr := os.Stat(filepath.Join(srcDir, "nested_cache")); statErr == nil {
 		t.Fatal("SECURITY FAILURE: cache directory was created inside sourceRoot")
 	}
+}
+
+// NEW-02 & AUD-03: Reject symlinked v1/LOCK, v1/MARKER, v1, and v1/objects in Open, Inspect, and Clear
+// without ever truncating, modifying, or deleting external symlink targets!
+func TestCacheRejectsSymlinkedLockMarkerAndSubdirs(t *testing.T) {
+	outside := t.TempDir()
+	victimFile := filepath.Join(outside, "precious.txt")
+	const victimData = "DO_NOT_TRUNCATE_OR_OVERWRITE"
+	if err := os.WriteFile(victimFile, []byte(victimData), 0600); err != nil {
+		t.Fatal(err)
+	}
+	victimDir := filepath.Join(outside, "precious_dir")
+	if err := os.MkdirAll(victimDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	victimInsideDir := filepath.Join(victimDir, "keep.txt")
+	if err := os.WriteFile(victimInsideDir, []byte("KEEP"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Symlinked v1/LOCK must be rejected by Open AND Clear without truncating victimFile!
+	cLock := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(cLock, "v1"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cLock, "v1", markerFilename), []byte(markerContent), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victimFile, filepath.Join(cLock, "v1", "LOCK")); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := Open(cLock, "", DefaultMaxBytes); !errors.Is(err, ErrCachePathUnsafe) {
+		if st != nil {
+			_ = st.Close()
+		}
+		t.Fatalf("NEW-02 FAILURE: Open accepted symlinked LOCK: err=%v", err)
+	}
+	if err := Clear(cLock); !errors.Is(err, ErrCachePathUnsafe) {
+		t.Fatalf("NEW-02 FAILURE: Clear accepted symlinked LOCK: err=%v", err)
+	}
+	if got, _ := os.ReadFile(victimFile); string(got) != victimData {
+		t.Fatalf("NEW-02 CRITICAL: victimFile was modified/truncated via symlinked LOCK: %q", string(got))
+	}
+
+	// 2. Symlinked v1/MARKER must be rejected by Open, Inspect, and Clear!
+	cMark := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(cMark, "v1"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victimFile, filepath.Join(cMark, "v1", markerFilename)); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := Open(cMark, "", DefaultMaxBytes); !errors.Is(err, ErrCachePathUnsafe) {
+		if st != nil {
+			_ = st.Close()
+		}
+		t.Fatalf("AUD-03 FAILURE: Open accepted symlinked MARKER: err=%v", err)
+	}
+	if _, err := Inspect(cMark); !errors.Is(err, ErrCachePathUnsafe) {
+		t.Fatalf("AUD-03 FAILURE: Inspect accepted symlinked MARKER: err=%v", err)
+	}
+	if err := Clear(cMark); !errors.Is(err, ErrCachePathUnsafe) {
+		t.Fatalf("AUD-03 FAILURE: Clear accepted symlinked MARKER: err=%v", err)
+	}
+
+	// 3. Symlinked v1/objects must be rejected by Open, Inspect, and Clear WITHOUT deleting victimDir!
+	cSub := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(cSub, "v1"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cSub, "v1", markerFilename), []byte(markerContent), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victimDir, filepath.Join(cSub, "v1", "objects")); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := Open(cSub, "", DefaultMaxBytes); !errors.Is(err, ErrCachePathUnsafe) {
+		if st != nil {
+			_ = st.Close()
+		}
+		t.Fatalf("AUD-03 FAILURE: Open accepted symlinked v1/objects: err=%v", err)
+	}
+	if _, err := Inspect(cSub); !errors.Is(err, ErrCachePathUnsafe) {
+		t.Fatalf("AUD-03 FAILURE: Inspect accepted symlinked v1/objects: err=%v", err)
+	}
+	if err := Clear(cSub); !errors.Is(err, ErrCachePathUnsafe) {
+		t.Fatalf("AUD-03 FAILURE: Clear accepted symlinked v1/objects: err=%v", err)
+	}
+	if got, err := os.ReadFile(victimInsideDir); err != nil || string(got) != "KEEP" {
+		t.Fatalf("AUD-03 CRITICAL: victimDir contents altered via symlinked objects: err=%v got=%q", err, string(got))
+	}
+
+	// 4. Symlinked v1 directory itself must be rejected by Open, Inspect, and Clear!
+	cV1 := t.TempDir()
+	if err := os.Symlink(victimDir, filepath.Join(cV1, "v1")); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := Open(cV1, "", DefaultMaxBytes); !errors.Is(err, ErrCachePathUnsafe) {
+		if st != nil {
+			_ = st.Close()
+		}
+		t.Fatalf("AUD-03 FAILURE: Open accepted symlinked v1: err=%v", err)
+	}
+	if _, err := Inspect(cV1); !errors.Is(err, ErrCachePathUnsafe) {
+		t.Fatalf("AUD-03 FAILURE: Inspect accepted symlinked v1: err=%v", err)
+	}
+	if err := Clear(cV1); !errors.Is(err, ErrCachePathUnsafe) {
+		t.Fatalf("AUD-03 FAILURE: Clear accepted symlinked v1: err=%v", err)
+	}
+}
+
+// AUD-12: 7-day TTL retention, LoadObject mtime refresh for LRU eviction,
+// and manifests/ + quarantine/ accounting in Evict.
+func TestCacheTTLLRUAndFullBudgetEvictionAUD12(t *testing.T) {
+	cacheDir := t.TempDir()
+	st, err := Open(cacheDir, "", 1024*1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	baseNow := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	st.NowFunc = func() time.Time { return baseNow }
+	st.TTL = 7 * 24 * time.Hour
+
+	envID := strings.Repeat("a", 64)
+	pub := func(id, body string) string {
+		s := &summary.FuncSummary{
+			Version:    summary.SummarySchemaVersion,
+			FunctionID: id,
+			BodyHash:   body,
+			Calls:      []string{},
+		}
+		h, err := st.PublishObject(envID, s, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+
+	hExpired := pub("example.org/p.Expired", "b1")
+	hOldUnused := pub("example.org/p.OldUnused", "b2")
+	hRecentlyUsed := pub("example.org/p.RecentlyUsed", "b3")
+
+	// Set explicit historical mtimes: hExpired is 8 days old, hRecentlyUsed is 3 days old, hOldUnused is 2 days old.
+	_ = os.Chtimes(filepath.Join(st.ObjDir, hExpired+".json"), baseNow.Add(-8*24*time.Hour), baseNow.Add(-8*24*time.Hour))
+	_ = os.Chtimes(filepath.Join(st.ObjDir, hRecentlyUsed+".json"), baseNow.Add(-3*24*time.Hour), baseNow.Add(-3*24*time.Hour))
+	_ = os.Chtimes(filepath.Join(st.ObjDir, hOldUnused+".json"), baseNow.Add(-2*24*time.Hour), baseNow.Add(-2*24*time.Hour))
+
+	// Load hRecentlyUsed -> mtime MUST refresh to baseNow (newer than hOldUnused!).
+	if _, ok := st.LoadObject(hRecentlyUsed, envID, "example.org/p.RecentlyUsed", "b3"); !ok {
+		t.Fatal("failed to load hRecentlyUsed")
+	}
+
+	// Put a manifest + quarantine file so Evict must account for their bytes too!
+	manFile := filepath.Join(st.ManifestDir, strings.Repeat("f", 64)+".json")
+	if err := os.WriteFile(manFile, []byte(strings.Repeat("M", 600)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	quarFile := filepath.Join(st.QuarDir, "stale.corrupt")
+	if err := os.WriteFile(quarFile, []byte(strings.Repeat("Q", 400)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(quarFile, baseNow.Add(-24*time.Hour), baseNow.Add(-24*time.Hour))
+
+	// Measure single object size and set MaxBytes so manifests(600) + quar(400) + 1 object fits,
+	// forcing Evict to drop hExpired (TTL) AND hOldUnused (LRU), while keeping hRecentlyUsed!
+	infoRecent, err := os.Lstat(filepath.Join(st.ObjDir, hRecentlyUsed+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.MaxBytes = 600 + 400 + infoRecent.Size() + 10
+	if err := st.Evict(map[string]bool{}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := os.Stat(filepath.Join(st.ObjDir, hExpired+".json")); !os.IsNotExist(err) {
+		t.Fatal("AUD-12 FAILURE: 8-day-old expired object was not evicted by 7-day TTL")
+	}
+	if _, err := os.Stat(filepath.Join(st.ObjDir, hOldUnused+".json")); !os.IsNotExist(err) {
+		t.Fatal("AUD-12 FAILURE: older unused object was not evicted when accounting for manifests+quarantine")
+	}
+	if _, err := os.Stat(filepath.Join(st.ObjDir, hRecentlyUsed+".json")); err != nil {
+		t.Fatal("AUD-12 FAILURE: recently loaded object (refreshed mtime) was wrongly evicted")
+	}
+}
+
+// AUD-01, NEW-01, AUD-10, AUD-14 regressions:
+// unused import in edited file, //line & /*line directives, tight --max-work warm==cold equality,
+// and corrupt index.json recovery.
+func TestFastPathAndBudgetAndIndexRecoveryRegressions(t *testing.T) {
+	pol, err := policy.Decode(strings.NewReader(testPolicyJSON))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	baseFiles := map[string]string{
+		"go.mod":    "module example.org/inc\n\ngo 1.26.0\n",
+		"io/io.go":  "package io\nfunc Read() string { return \"\" }\n",
+		"safe/s.go": "package safe\nfunc Clean(s string) string { return s }\n",
+		"sink/k.go": "package sink\nfunc Exec(s string) {}\nfunc Open(s string) {}\n",
+		"leaf/a.go": "package leaf\nfunc PassA(x string) string { return x }\n",
+		"leaf/b.go": "package leaf\nfunc PassB(x string) string { return x + \"_b\" }\n",
+		"main.go": `package main
+import ("example.org/inc/io"; "example.org/inc/leaf"; "example.org/inc/sink")
+func main() { sink.Open(leaf.PassA(io.Read())); _ = leaf.PassB("ok") }
+`,
+	}
+	clone := func(m map[string]string) map[string]string {
+		cp := make(map[string]string, len(m))
+		for k, v := range m {
+			cp[k] = v
+		}
+		return cp
+	}
+
+	// AUD-01: unused import introduced in edited file -> warm MUST match cold (NOT return COMPLETE).
+	t.Run("AUD01_unused_import_in_edited_file", func(t *testing.T) {
+		srcDir := t.TempDir()
+		cacheDir := t.TempDir()
+		f1 := clone(baseFiles)
+		f1["leaf/a.go"] = "package leaf\nimport \"example.org/inc/safe\"\nfunc PassA(x string) string { return safe.Clean(x) }\n"
+		writeFiles(t, srcDir, f1)
+		snap1, err := frontend.CreateSnapshot(srcDir, t.TempDir(), frontend.DefaultLimits())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer snap1.Close()
+		st1, err := Open(cacheDir, srcDir, DefaultMaxBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = AnalyzeSnapshot(context.Background(), snap1, frontend.LoadOptions{TmpDir: t.TempDir()}, pol, summary.DefaultMaxWork, st1)
+		_ = st1.Close()
+		if err != nil {
+			t.Fatalf("seed run failed: %v", err)
+		}
+
+		// Edit body to stop using safe while keeping `import "example.org/inc/safe"` -> unused import!
+		f2 := clone(f1)
+		f2["leaf/a.go"] = "package leaf\nimport \"example.org/inc/safe\"\nfunc PassA(x string) string { return x }\n"
+		writeFiles(t, srcDir, f2)
+		snap2, err := frontend.CreateSnapshot(srcDir, t.TempDir(), frontend.DefaultLimits())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer snap2.Close()
+
+		_, coldRes, coldErr := AnalyzeSnapshot(context.Background(), snap2, frontend.LoadOptions{TmpDir: t.TempDir()}, pol, summary.DefaultMaxWork, nil)
+		st2, err := Open(cacheDir, srcDir, DefaultMaxBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, warmRes, warmErr := AnalyzeSnapshot(context.Background(), snap2, frontend.LoadOptions{TmpDir: t.TempDir()}, pol, summary.DefaultMaxWork, st2)
+		_ = st2.Close()
+
+		if (coldErr == nil) != (warmErr == nil) {
+			t.Fatalf("AUD-01 FAILURE: warmErr=%v != coldErr=%v", warmErr, coldErr)
+		}
+		if coldErr == nil && normalize(warmRes.Summary) != normalize(coldRes.Summary) {
+			t.Fatalf("AUD-01 FAILURE: WARM != COLD!\nwarm=%s\ncold=%s", normalize(warmRes.Summary), normalize(coldRes.Summary))
+		}
+	})
+
+	// NEW-01: //line and /*line directives in edited file MUST NOT reuse stale summary.
+	for _, tc := range []struct {
+		name      string
+		directive string
+	}{
+		{"slash_line_directive", "//line fake.go:100\n"},
+		{"block_line_directive", "/*line fake.go:200*/\n"},
+	} {
+		t.Run("NEW01_"+tc.name, func(t *testing.T) {
+			srcDir := t.TempDir()
+			cacheDir := t.TempDir()
+			writeFiles(t, srcDir, baseFiles)
+			snap1, err := frontend.CreateSnapshot(srcDir, t.TempDir(), frontend.DefaultLimits())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer snap1.Close()
+			st1, err := Open(cacheDir, srcDir, DefaultMaxBytes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, w1, err := AnalyzeSnapshot(context.Background(), snap1, frontend.LoadOptions{TmpDir: t.TempDir()}, pol, summary.DefaultMaxWork, st1)
+			_ = st1.Close()
+			if err != nil || len(w1.Summary.Findings) != 1 {
+				t.Fatalf("seed failed: err=%v findings=%d", err, len(w1.Summary.Findings))
+			}
+
+			// Edit leaf/a.go with a line directive AND break the taint flow -> findings MUST drop to 0!
+			f2 := clone(baseFiles)
+			f2["leaf/a.go"] = "package leaf\n" + tc.directive + "func PassA(x string) string { _ = x; return \"clean\" }\n"
+			writeFiles(t, srcDir, f2)
+			snap2, err := frontend.CreateSnapshot(srcDir, t.TempDir(), frontend.DefaultLimits())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer snap2.Close()
+
+			_, coldRes, err := AnalyzeSnapshot(context.Background(), snap2, frontend.LoadOptions{TmpDir: t.TempDir()}, pol, summary.DefaultMaxWork, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			st2, err := Open(cacheDir, srcDir, DefaultMaxBytes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, warmRes, err := AnalyzeSnapshot(context.Background(), snap2, frontend.LoadOptions{TmpDir: t.TempDir()}, pol, summary.DefaultMaxWork, st2)
+			_ = st2.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if normalize(warmRes.Summary) != normalize(coldRes.Summary) {
+				t.Fatalf("NEW-01 FAILURE: WARM != COLD!\nwarm=%s\ncold=%s", normalize(warmRes.Summary), normalize(coldRes.Summary))
+			}
+			if len(warmRes.Summary.Findings) != 0 {
+				t.Fatalf("NEW-01 FAILURE: stale summary reused, got %d findings", len(warmRes.Summary.Findings))
+			}
+		})
+	}
+
+	// AUD-10: Tight --max-work where v1 fits below budget, v2 edit pushes total cold work past budget ->
+	// warm MUST NOT return COMPLETE while cold returns INCOMPLETE (work_budget)!
+	t.Run("AUD10_tight_max_work_warm_equals_cold", func(t *testing.T) {
+		srcDir := t.TempDir()
+		cacheDir := t.TempDir()
+		writeFiles(t, srcDir, baseFiles)
+		snap1, err := frontend.CreateSnapshot(srcDir, t.TempDir(), frontend.DefaultLimits())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer snap1.Close()
+
+		// Measure exact cold work for v1.
+		_, coldV1, err := AnalyzeSnapshot(context.Background(), snap1, frontend.LoadOptions{TmpDir: t.TempDir()}, pol, summary.DefaultMaxWork, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tightBudget := coldV1.Summary.Stats.Work + 5
+
+		// Populate cache with v1 under tightBudget -> v1 succeeds COMPLETE!
+		st1, err := Open(cacheDir, srcDir, DefaultMaxBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, warmV1, err := AnalyzeSnapshot(context.Background(), snap1, frontend.LoadOptions{TmpDir: t.TempDir()}, pol, tightBudget, st1)
+		_ = st1.Close()
+		if err != nil || warmV1.Summary.Coverage != "COMPLETE" {
+			t.Fatalf("v1 under tightBudget=%d failed: err=%v cov=%s", tightBudget, err, warmV1.Summary.Coverage)
+		}
+
+		// Edit leaf/a.go to perform enough extra graph steps that cold work exceeds tightBudget!
+		f2 := clone(baseFiles)
+		f2["leaf/a.go"] = `package leaf
+func PassA(x string) string {
+	a := x + "1"
+	b := a + "2"
+	c := b + "3"
+	d := c + "4"
+	e := d + "5"
+	f := e + "6"
+	return f
+}
+`
+		writeFiles(t, srcDir, f2)
+		snap2, err := frontend.CreateSnapshot(srcDir, t.TempDir(), frontend.DefaultLimits())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer snap2.Close()
+
+		_, coldV2, err := AnalyzeSnapshot(context.Background(), snap2, frontend.LoadOptions{TmpDir: t.TempDir()}, pol, tightBudget, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if coldV2.Summary.Coverage != "INCOMPLETE" {
+			t.Fatalf("test setup error: expected cold v2 to exceed tightBudget=%d (work=%d)", tightBudget, coldV2.Summary.Stats.Work)
+		}
+
+		st2, err := Open(cacheDir, srcDir, DefaultMaxBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, warmV2, err := AnalyzeSnapshot(context.Background(), snap2, frontend.LoadOptions{TmpDir: t.TempDir()}, pol, tightBudget, st2)
+		_ = st2.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if normalize(warmV2.Summary) != normalize(coldV2.Summary) {
+			t.Fatalf("AUD-10 FAILURE: WARM != COLD under tight --max-work=%d!\nwarm=%s\ncold=%s", tightBudget, normalize(warmV2.Summary), normalize(coldV2.Summary))
+		}
+	})
+
+	// AUD-14: Corrupt and truncated index.json recovery.
+	t.Run("AUD14_corrupt_index_json_recovery", func(t *testing.T) {
+		srcDir := t.TempDir()
+		cacheDir := t.TempDir()
+		writeFiles(t, srcDir, baseFiles)
+		snap, lp := loadAndLower(t, srcDir, nil)
+		defer snap.Close()
+
+		cold, err := AnalyzeIncremental(context.Background(), lp, pol, summary.DefaultMaxWork, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st1, err := Open(cacheDir, srcDir, DefaultMaxBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = AnalyzeIncremental(context.Background(), lp, pol, summary.DefaultMaxWork, st1)
+		_ = st1.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for _, corrupt := range []string{"{truncated", `{"schema_version":999,"env_identity":"x","functions":{}}`, ""} {
+			idxPath := filepath.Join(cacheDir, "v1", "index.json")
+			if err := os.WriteFile(idxPath, []byte(corrupt), 0600); err != nil {
+				t.Fatal(err)
+			}
+			st2, err := Open(cacheDir, srcDir, DefaultMaxBytes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec, err := AnalyzeIncremental(context.Background(), lp, pol, summary.DefaultMaxWork, st2)
+			_ = st2.Close()
+			if err != nil {
+				t.Fatalf("corrupt index recovery failed for %q: %v", corrupt, err)
+			}
+			if normalize(rec.Summary) != normalize(cold.Summary) {
+				t.Fatalf("AUD-14 FAILURE: corrupt index %q diverged from cold", corrupt)
+			}
+			if !rec.CacheFallback {
+				t.Fatalf("expected CacheFallback=true on corrupt index %q", corrupt)
+			}
+		}
+	})
 }

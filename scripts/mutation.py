@@ -95,6 +95,33 @@ MUTANTS = [
         'if newSum == nil || oldSum == nil || len(newSum.Diagnostics) > 0 || (false && !summaryInterfaceEqual(oldSum, newSum)) {',
         'WARM != COLD',
     ),
+    (
+        'M11',
+        'internal/frontend/fastload.go',
+        './internal/incremental',
+        'TestFastPathAndBudgetAndIndexRecoveryRegressions',
+        'DisableUnusedImportCheck: false,',
+        'DisableUnusedImportCheck: true,',
+        'AUD-01 FAILURE',
+    ),
+    (
+        'M12',
+        'internal/report/report.go',
+        './internal/report',
+        'TestSafeRelativeURIControlCharBypassAndDiagCapAgreement',
+        'if r >= 0x20 && r != 0x7f {',
+        'if true {',
+        'SafeRelativeURI',
+    ),
+    (
+        'M13',
+        'internal/incremental/cache.go',
+        './internal/incremental',
+        'TestCacheRejectsSymlinkedLockMarkerAndSubdirs',
+        'func openLockFileSafe(lockPath string) (*os.File, error) {\n\tif info, err := os.Lstat(lockPath); err == nil {\n\t\tif info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {\n\t\t\treturn nil, fmt.Errorf("%w: LOCK is symlink or non-regular file", ErrCachePathUnsafe)\n\t\t}\n\t} else if !os.IsNotExist(err) {\n\t\treturn nil, err\n\t}\n\tlf, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)',
+        'func openLockFileSafe(lockPath string) (*os.File, error) {\n\tlf, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0600)',
+        'NEW-02 FAILURE',
+    ),
 ]
 
 
@@ -149,7 +176,7 @@ def main():
             results.append({'id': mid, 'file': relfile, 'test': test, 'status': 'PASS', 'sequence': records})
     payload = {
         'status': 'PASS',
-        'scope': 'ten enumerated critical mutants (5 kernel + 5 incremental/early-cutoff/policy/frontend security); no mutation score claim beyond enumerated mutants',
+        'scope': 'thirteen enumerated critical mutants (5 kernel + 8 incremental/early-cutoff/fastload/policy/URI/cache-symlink security); no mutation score claim beyond enumerated mutants',
         'mutants': results,
     }
     (out / 'summary.json').write_text(json.dumps(payload, indent=2) + '\n')

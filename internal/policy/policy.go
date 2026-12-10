@@ -156,7 +156,7 @@ func CanonicalSymbol(raw string) (string, error) {
 		}
 		recv := s[1:closeIdx]
 		method := s[closeIdx+2:]
-		if method == "" || strings.ContainsAny(method, "./()") {
+		if !validIdent(method) {
 			return "", errors.New("invalid method name")
 		}
 		ptr := ""
@@ -402,6 +402,9 @@ func uniqueValue(d *json.Decoder, depth int) error {
 	tok, err := d.Token()
 	if err != nil {
 		return errors.New("invalid policy JSON")
+	}
+	if tok == nil {
+		return errors.New("null JSON value is not permitted in policy")
 	}
 	delim, ok := tok.(json.Delim)
 	if !ok {

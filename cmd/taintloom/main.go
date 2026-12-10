@@ -350,9 +350,21 @@ func validateOutputPath(outPath, rootDir string) error {
 			return errors.New("refusing to write output to symlink or directory")
 		}
 	}
-	parent := filepath.Dir(absOut)
-	if pinfo, err := os.Lstat(parent); err == nil && pinfo.Mode()&os.ModeSymlink != 0 {
-		return errors.New("refusing to write output under symlink directory")
+	// Reject any symlink along existing ancestors of outPath (NEW-12).
+	for cur := filepath.Dir(absOut); ; {
+		if info, err := os.Lstat(cur); err == nil {
+			if info.Mode()&os.ModeSymlink != 0 {
+				return errors.New("refusing to write output under symlink ancestor directory")
+			}
+			if !info.IsDir() {
+				return errors.New("output parent path is not a directory")
+			}
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
 	}
 	return nil
 }
@@ -385,9 +397,15 @@ func atomicWriteFile(dstPath string, data []byte) error {
 	if err != nil {
 		return err
 	}
+	if info, err := os.Lstat(absDst); err == nil && (info.Mode()&os.ModeSymlink != 0 || info.IsDir()) {
+		return errors.New("refusing to overwrite symlink or directory")
+	}
 	dir := filepath.Dir(absDst)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
+	}
+	if dinfo, err := os.Lstat(dir); err != nil || dinfo.Mode()&os.ModeSymlink != 0 || !dinfo.IsDir() {
+		return errors.New("refusing to write output under symlink or non-directory")
 	}
 	tmp, err := os.CreateTemp(dir, ".taintloom-out-*.tmp")
 	if err != nil {

@@ -141,6 +141,95 @@ class FullSourceAcceptance(unittest.TestCase):
         self.assertEqual(rep["coverage"], "INCOMPLETE")
         self.assertIn("output_budget", rep["reasons"])
 
+    def test_aud14_concurrent_dual_process_cache_and_sigkill_recovery(self):
+        import signal, time
+        with tempfile.TemporaryDirectory(dir=".work/tmp") as td:
+            td_path = Path(td)
+            mod = td_path / "mod"
+            cache = td_path / "cache"
+            shutil.copytree("examples/agent_tool", mod)
+            pol = Path("examples/agent_tool_policy.json").resolve()
+
+            p_cold = self.run_cli(["analyze", "--root", str(mod), "--policy", str(pol), "--no-cache"])
+            self.assertEqual(p_cold.returncode, 1, p_cold.stderr)
+            cold_rep = json.loads(p_cold.stdout)
+
+            # 1. Dual concurrent OS processes racing on the same --cache-dir MUST both succeed
+            # with exact cold output (single-writer flock + safe cold fallback on contention).
+            procs = [
+                subprocess.Popen(
+                    [BINARY, "analyze", "--root", str(mod), "--policy", str(pol), "--cache-dir", str(cache)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                for _ in range(2)
+            ]
+            for pr in procs:
+                out, err = pr.communicate(timeout=60)
+                self.assertEqual(pr.returncode, 1, err)
+                rep = json.loads(out)
+                self.assertEqual(rep["coverage"], cold_rep["coverage"])
+                self.assertEqual(rep["findings"], cold_rep["findings"])
+
+            # Verify zero corrupt objects after concurrent execution.
+            p_ins = self.run_cli(["cache", "inspect", "--cache-dir", str(cache)])
+            self.assertEqual(p_ins.returncode, 0, p_ins.stderr)
+            self.assertEqual(json.loads(p_ins.stdout)["corrupt_objects"], 0)
+
+            # 2. Real OS SIGKILL mid-analysis against a fresh cache dir -> subsequent run recovers cleanly!
+            kill_cache = td_path / "kill_cache"
+            for delay in (0.01, 0.03, 0.08):
+                with subprocess.Popen(
+                    [BINARY, "analyze", "--root", str(mod), "--policy", str(pol), "--cache-dir", str(kill_cache)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                ) as kp:
+                    time.sleep(delay)
+                    try:
+                        kp.send_signal(signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    kp.communicate(timeout=30)
+
+                # Subsequent clean run MUST recover cleanly and match cold byte-for-byte!
+                p_rec = self.run_cli(["analyze", "--root", str(mod), "--policy", str(pol), "--cache-dir", str(kill_cache)])
+                self.assertEqual(p_rec.returncode, 1, p_rec.stderr)
+                rec_rep = json.loads(p_rec.stdout)
+                self.assertEqual(rec_rep["coverage"], cold_rep["coverage"])
+                self.assertEqual(rec_rep["findings"], cold_rep["findings"])
+                p_ki = self.run_cli(["cache", "inspect", "--cache-dir", str(kill_cache)])
+                self.assertEqual(p_ki.returncode, 0, p_ki.stderr)
+                self.assertEqual(json.loads(p_ki.stdout)["corrupt_objects"], 0)
+
+    def test_aud17_sarif_validator_numeric_bounds_and_rejections(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("validate_sarif", Path("scripts/validate_sarif.py"))
+        assert spec and spec.loader
+        vs = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(vs)
+
+        # maximum & exclusiveMaximum
+        errs: list[str] = []
+        vs.validate_node({}, {"type": "number", "maximum": 100.0}, 100.0, "$", errs)
+        self.assertEqual(errs, [])
+        vs.validate_node({}, {"type": "number", "maximum": 100.0}, 100.1, "$", errs)
+        self.assertTrue(any("> maximum" in e for e in errs), errs)
+
+        errs = []
+        vs.validate_node({}, {"type": "number", "maximum": 100.0, "exclusiveMaximum": True}, 100.0, "$", errs)
+        self.assertTrue(any(">= exclusiveMaximum" in e for e in errs), errs)
+
+        # minimum & exclusiveMinimum
+        errs = []
+        vs.validate_node({}, {"type": "integer", "minimum": 1}, 0, "$", errs)
+        self.assertTrue(any("< minimum" in e for e in errs), errs)
+
+        # Unsafe artifactLocation.uri caught
+        errs = []
+        vs.check_safe_artifact_uris({"runs": [{"results": [{"locations": [{"physicalLocation": {"artifactLocation": {"uri": "../etc/passwd"}}}]}]}]}, errs)
+        self.assertTrue(any("unsafe non-relative URI" in e for e in errs), errs)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -92,6 +92,7 @@ type FuncSummary struct {
 	Findings    []SourceFinding       `json:"findings"`
 	Calls       []string              `json:"calls"`
 	Diagnostics []frontend.Diagnostic `json:"diagnostics"`
+	Work        int                   `json:"work,omitempty"`
 }
 
 // Stats reports analysis work and incremental reuse counters.
@@ -107,35 +108,60 @@ type Stats struct {
 
 // Result is the complete deterministic output of interprocedural source analysis.
 type Result struct {
-	Coverage    string                  `json:"coverage"`
-	Reasons     []string                `json:"reasons"`
-	Diagnostics []frontend.Diagnostic   `json:"diagnostics"`
-	Findings    []SourceFinding         `json:"findings"`
-	Summaries   map[string]*FuncSummary `json:"-"`
-	Stats       Stats                   `json:"stats"`
+	Coverage       string                  `json:"coverage"`
+	Reasons        []string                `json:"reasons"`
+	Diagnostics    []frontend.Diagnostic   `json:"diagnostics"`
+	Findings       []SourceFinding         `json:"findings"`
+	Summaries      map[string]*FuncSummary `json:"-"`
+	EquivalentWork int                     `json:"-"`
+	Stats          Stats                   `json:"stats"`
 }
 
-// JoinFieldPath appends field to an abstract heap location, enforcing depth <= 2
-// followed by wildcard "*" (ARCHITECTURE.md).
+// JoinFieldPath appends field (which may itself contain dot-separated segments)
+// to an abstract heap location, enforcing depth <= MaxFieldDepth followed by
+// wildcard "*" while NOT counting symbolic pointer-deref "^" tokens against
+// field-depth budget (ARCHITECTURE.md, AUD-04).
 func JoinFieldPath(base, field string) string {
 	if field == "" {
 		return base
 	}
-	// Separate root location (before first '.') from field path segments.
-	// Root examples: "param:0", "param:-1", "alloc:3", "global:example.org/p.G"
 	root, existing := splitSlotField(base)
-	if existing == "" {
-		return root + "#" + field
+	var rawParts []string
+	if existing != "" {
+		rawParts = append(rawParts, strings.Split(existing, ".")...)
 	}
-	parts := strings.Split(existing, ".")
-	if parts[len(parts)-1] == "*" {
-		return base
+	rawParts = append(rawParts, strings.Split(field, ".")...)
+
+	const maxDerefDepth = 4
+	out := make([]string, 0, len(rawParts))
+	fieldDepth := 0
+	derefCount := 0
+	for _, seg := range rawParts {
+		if seg == "" {
+			continue
+		}
+		if seg == "*" {
+			out = append(out, "*")
+			break
+		}
+		if seg == "^" {
+			if derefCount < maxDerefDepth {
+				out = append(out, "^")
+				derefCount++
+			}
+			continue
+		}
+		if fieldDepth >= MaxFieldDepth {
+			out = append(out, "*")
+			break
+		}
+		out = append(out, seg)
+		fieldDepth++
 	}
-	if len(parts) >= MaxFieldDepth {
-		// Depth cap reached: collapse to depth-2 + wildcard.
-		return root + "#" + strings.Join(parts[:MaxFieldDepth], ".") + ".*"
+	if len(out) == 0 {
+		return root
 	}
-	return root + "#" + existing + "." + field
+	return root + "#" + strings.Join(out, ".")
 }
 
 // splitSlotField splits a slot into (root, fieldPath) using '#' as delimiter so
@@ -162,9 +188,13 @@ func SlotRoot(slot string) string {
 }
 
 // FieldPathsOverlap reports whether two depth-capped field paths can refer to
-// the same field (exact match or wildcard prefix match).
+// the same field (exact match or wildcard prefix match). Symbolic deref "^" is
+// distinct from wildcard "*".
 func FieldPathsOverlap(a, b string) bool {
 	if a == b {
+		return true
+	}
+	if a == "*" || b == "*" {
 		return true
 	}
 	if strings.HasSuffix(a, ".*") {

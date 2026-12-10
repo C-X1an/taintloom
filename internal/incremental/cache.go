@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/C-X1an/taintloom/internal/frontend"
 	"github.com/C-X1an/taintloom/internal/policy"
@@ -27,6 +28,7 @@ const (
 	CacheSchemaVersion = 1
 	AnalyzerVersion    = "0.1.0"
 	DefaultMaxBytes    = 512 << 20 // 512 MiB (PRD NFR-002)
+	DefaultTTL         = 7 * 24 * time.Hour
 	MaxObjectBytes     = 16 << 20
 	MaxQuarantineFiles = 32
 	markerFilename     = "MARKER"
@@ -147,9 +149,25 @@ type Store struct {
 	TmpDir      string
 	QuarDir     string
 	MaxBytes    int64
+	TTL         time.Duration
+	NowFunc     func() time.Time
 	CrashHook   CrashHook
 
 	lockFile *os.File
+}
+
+func (s *Store) now() time.Time {
+	if s != nil && s.NowFunc != nil {
+		return s.NowFunc()
+	}
+	return time.Now()
+}
+
+func (s *Store) ttl() time.Duration {
+	if s != nil && s.TTL > 0 {
+		return s.TTL
+	}
+	return DefaultTTL
 }
 
 // Open validates cacheDir (rejecting symlinks and overlap with sourceRoot) and initializes
@@ -201,17 +219,20 @@ func Open(cacheDir, sourceRoot string, maxBytes int64) (*Store, error) {
 		MaxBytes:    maxBytes,
 	}
 	for _, d := range []string{resolvedCache, s.V1Dir, s.ObjDir, s.ManifestDir, s.TmpDir, s.QuarDir} {
+		if err := rejectIfSymlinkOrNonDir(d); err != nil {
+			return nil, err
+		}
 		if err := os.MkdirAll(d, 0700); err != nil {
 			return nil, err
 		}
-		if info, err := os.Lstat(d); err != nil || info.Mode()&os.ModeSymlink != 0 {
-			return nil, fmt.Errorf("%w: symlink in cache path %s", ErrCachePathUnsafe, d)
+		if info, err := os.Lstat(d); err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return nil, fmt.Errorf("%w: symlink or non-directory in cache path %s", ErrCachePathUnsafe, d)
 		}
 	}
 
-	// Acquire single-writer flock without auto-deleting any active lock.
+	// Acquire single-writer flock without following symlinks or truncating arbitrary targets (NEW-02 / AUD-03).
 	lockPath := filepath.Join(s.V1Dir, "LOCK")
-	lf, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0600)
+	lf, err := openLockFileSafe(lockPath)
 	if err != nil {
 		return nil, err
 	}
@@ -223,10 +244,32 @@ func Open(cacheDir, sourceRoot string, maxBytes int64) (*Store, error) {
 	_, _ = fmt.Fprintf(lf, "pid=%d\n", os.Getpid())
 	s.lockFile = lf
 
-	// Write ownership sentinel marker.
+	// Write or strictly verify ownership sentinel marker without following symlinks (AUD-03).
 	markerPath := filepath.Join(s.V1Dir, markerFilename)
-	if _, err := os.Lstat(markerPath); os.IsNotExist(err) {
-		_ = os.WriteFile(markerPath, []byte(markerContent), 0600)
+	if info, err := os.Lstat(markerPath); os.IsNotExist(err) {
+		mf, merr := os.OpenFile(markerPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY|syscall.O_NOFOLLOW, 0600)
+		if merr != nil {
+			_ = s.Close()
+			return nil, fmt.Errorf("%w: cannot create MARKER: %v", ErrCachePathUnsafe, merr)
+		}
+		_, werr := mf.WriteString(markerContent)
+		cerr := mf.Close()
+		if werr != nil || cerr != nil {
+			_ = s.Close()
+			return nil, fmt.Errorf("cannot write cache MARKER")
+		}
+	} else if err != nil {
+		_ = s.Close()
+		return nil, err
+	} else if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		_ = s.Close()
+		return nil, fmt.Errorf("%w: MARKER is a symlink or non-regular file", ErrCachePathUnsafe)
+	} else {
+		b, rerr := readRegularSafe(markerPath, 1024)
+		if rerr != nil || string(b) != markerContent {
+			_ = s.Close()
+			return nil, ErrNotOwnedCache
+		}
 	}
 	return s, nil
 }
@@ -310,6 +353,9 @@ func (s *Store) LoadObject(objectHash, expectedEnv, expectedFuncID, expectedBody
 		return nil, false
 	}
 	obj.Summary.Canonicalize()
+	// Refresh mtime on cache hit so Evict enforces true oldest-unused (LRU) and TTL (AUD-12).
+	now := s.now()
+	_ = os.Chtimes(objPath, now, now)
 	return &obj, true
 }
 
@@ -608,11 +654,6 @@ func (s *Store) PruneManifests(keepHash string) {
 	}
 }
 
-// SyncObjectsDir fsyncs the objects directory once after publishing a batch of objects.
-func (s *Store) SyncObjectsDir() error {
-	return syncDir(s.ObjDir)
-}
-
 // PublishIndex atomically replaces index.json after all referenced objects exist.
 func (s *Store) PublishIndex(idx *CacheIndex) error {
 	if idx == nil {
@@ -627,19 +668,21 @@ func (s *Store) PublishIndex(idx *CacheIndex) error {
 	return s.atomicWrite(filepath.Join(s.V1Dir, "index.json"), raw, "index", true, true)
 }
 
-// Evict enforces MaxBytes by removing oldest-unused objects (never touches source).
+// Evict enforces the 7-day TTL retention policy (PRD.md) and MaxBytes budget across
+// objects, manifests, and quarantine by removing expired then oldest-unused entries (AUD-12).
 func (s *Store) Evict(keepHashes map[string]bool) error {
+	cutoffNano := s.now().Add(-s.ttl()).UnixNano()
 	entries, err := os.ReadDir(s.ObjDir)
 	if err != nil {
 		return err
 	}
 	type fileInfo struct {
 		path  string
-		hash  string
+		key   string
 		size  int64
 		mtime int64
 	}
-	var all []fileInfo
+	var allObjs []fileInfo
 	var total int64
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
@@ -651,22 +694,84 @@ func (s *Store) Evict(keepHashes map[string]bool) error {
 			continue
 		}
 		h := strings.TrimSuffix(e.Name(), ".json")
-		all = append(all, fileInfo{path: p, hash: h, size: info.Size(), mtime: info.ModTime().UnixNano()})
+		mt := info.ModTime().UnixNano()
+		if !keepHashes[h] && mt < cutoffNano {
+			_ = os.Remove(p)
+			continue
+		}
+		allObjs = append(allObjs, fileInfo{path: p, key: h, size: info.Size(), mtime: mt})
 		total += info.Size()
 	}
+
+	// Include manifests/ sizes in total cache budget accounting (AUD-12).
+	if mentries, merr := os.ReadDir(s.ManifestDir); merr == nil {
+		for _, e := range mentries {
+			if e.IsDir() {
+				continue
+			}
+			p := filepath.Join(s.ManifestDir, e.Name())
+			if info, err := os.Lstat(p); err == nil && info.Mode().IsRegular() {
+				total += info.Size()
+			}
+		}
+	}
+
+	// Prune expired quarantine files and include remaining quarantine/ sizes in budget accounting.
+	var allQuar []fileInfo
+	if qentries, qerr := os.ReadDir(s.QuarDir); qerr == nil {
+		for _, e := range qentries {
+			if e.IsDir() {
+				continue
+			}
+			p := filepath.Join(s.QuarDir, e.Name())
+			info, err := os.Lstat(p)
+			if err != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			mt := info.ModTime().UnixNano()
+			if mt < cutoffNano {
+				_ = os.Remove(p)
+				continue
+			}
+			allQuar = append(allQuar, fileInfo{path: p, key: e.Name(), size: info.Size(), mtime: mt})
+			total += info.Size()
+		}
+	}
+
 	if total <= s.MaxBytes {
 		return nil
 	}
-	sort.Slice(all, func(i, j int) bool { return all[i].mtime < all[j].mtime })
-	for _, f := range all {
+	sort.Slice(allObjs, func(i, j int) bool {
+		if allObjs[i].mtime != allObjs[j].mtime {
+			return allObjs[i].mtime < allObjs[j].mtime
+		}
+		return allObjs[i].key < allObjs[j].key
+	})
+	for _, f := range allObjs {
 		if total <= s.MaxBytes {
 			break
 		}
-		if keepHashes[f.hash] {
+		if keepHashes[f.key] {
 			continue
 		}
 		if os.Remove(f.path) == nil {
 			total -= f.size
+		}
+	}
+	if total > s.MaxBytes && len(allQuar) > 0 {
+		sort.Slice(allQuar, func(i, j int) bool {
+			if allQuar[i].mtime != allQuar[j].mtime {
+				return allQuar[i].mtime < allQuar[j].mtime
+			}
+			return allQuar[i].key < allQuar[j].key
+		})
+		for _, f := range allQuar {
+			if total <= s.MaxBytes {
+				break
+			}
+			if os.Remove(f.path) == nil {
+				total -= f.size
+			}
 		}
 	}
 	return nil
@@ -744,12 +849,42 @@ func (s *Store) quarantine(objPath, hash string) {
 // Inspect reads metadata and validates objects in cacheDir without mutating it.
 func Inspect(cacheDir string) (InspectReport, error) {
 	rep := InspectReport{CacheDir: cacheDir, SchemaVersion: CacheSchemaVersion}
+	if cacheDir == "" {
+		return rep, ErrCachePathUnsafe
+	}
 	absCache, err := filepath.Abs(cacheDir)
 	if err != nil {
 		return rep, err
 	}
-	v1 := filepath.Join(absCache, "v1")
-	if b, err := readRegularSafe(filepath.Join(v1, markerFilename), 1024); err == nil && string(b) == markerContent {
+	resolvedCache, err := resolveWithAncestors(absCache)
+	if err != nil {
+		return rep, fmt.Errorf("%w: %v", ErrCachePathUnsafe, err)
+	}
+	if info, err := os.Lstat(absCache); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return rep, fmt.Errorf("%w: cache path is symlink or non-directory", ErrCachePathUnsafe)
+		}
+	} else if !os.IsNotExist(err) {
+		return rep, err
+	}
+	v1 := filepath.Join(resolvedCache, "v1")
+	if err := rejectIfSymlinkOrNonDir(v1); err != nil {
+		return rep, err
+	}
+	for _, sub := range []string{"objects", "manifests", "tmp", "quarantine"} {
+		if err := rejectIfSymlinkOrNonDir(filepath.Join(v1, sub)); err != nil {
+			return rep, err
+		}
+	}
+	markerPath := filepath.Join(v1, markerFilename)
+	if minfo, err := os.Lstat(markerPath); os.IsNotExist(err) {
+		return rep, nil
+	} else if err != nil {
+		return rep, err
+	} else if minfo.Mode()&os.ModeSymlink != 0 || !minfo.Mode().IsRegular() {
+		return rep, fmt.Errorf("%w: MARKER is symlink or non-regular file", ErrCachePathUnsafe)
+	}
+	if b, err := readRegularSafe(markerPath, 1024); err == nil && string(b) == markerContent {
 		rep.Initialized = true
 	} else {
 		return rep, nil
@@ -792,23 +927,40 @@ func Inspect(cacheDir string) (InspectReport, error) {
 			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
 				continue
 			}
-			if info, err := e.Info(); err == nil && info.Mode().IsRegular() {
+			p := filepath.Join(v1, "manifests", e.Name())
+			if info, err := os.Lstat(p); err == nil && info.Mode().IsRegular() {
 				rep.TotalBytes += info.Size()
 			}
 		}
 	}
 	if qentries, err := os.ReadDir(filepath.Join(v1, "quarantine")); err == nil {
 		rep.Quarantined = len(qentries)
+		for _, e := range qentries {
+			if e.IsDir() {
+				continue
+			}
+			p := filepath.Join(v1, "quarantine", e.Name())
+			if info, err := os.Lstat(p); err == nil && info.Mode().IsRegular() {
+				rep.TotalBytes += info.Size()
+			}
+		}
 	}
 	return rep, nil
 }
 
 // Clear safely removes cached contents ONLY from a verified owned TaintLoom cache
-// directory (refuses any directory containing go.mod/.git or lacking the v1 marker).
+// directory (refuses any directory containing go.mod/.git, symlinks, or lacking the v1 marker).
 func Clear(cacheDir string) error {
+	if cacheDir == "" {
+		return ErrCachePathUnsafe
+	}
 	absCache, err := filepath.Abs(cacheDir)
 	if err != nil {
 		return err
+	}
+	resolvedCache, err := resolveWithAncestors(absCache)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrCachePathUnsafe, err)
 	}
 	if info, err := os.Lstat(absCache); err != nil {
 		if os.IsNotExist(err) {
@@ -819,19 +971,48 @@ func Clear(cacheDir string) error {
 		return ErrCachePathUnsafe
 	}
 	// Refuse if directory looks like a Go source tree or Git repo.
-	for _, sentinel := range []string{"go.mod", ".git"} {
-		if _, err := os.Lstat(filepath.Join(absCache, sentinel)); err == nil {
-			return fmt.Errorf("%w: refusing to clear directory containing %s", ErrNotOwnedCache, sentinel)
+	for _, root := range []string{absCache, resolvedCache} {
+		for _, sentinel := range []string{"go.mod", ".git"} {
+			if _, err := os.Lstat(filepath.Join(root, sentinel)); err == nil {
+				return fmt.Errorf("%w: refusing to clear directory containing %s", ErrNotOwnedCache, sentinel)
+			}
 		}
 	}
-	v1 := filepath.Join(absCache, "v1")
-	b, err := readRegularSafe(filepath.Join(v1, markerFilename), 1024)
+	v1 := filepath.Join(resolvedCache, "v1")
+	if info, err := os.Lstat(v1); err != nil {
+		if os.IsNotExist(err) {
+			return ErrNotOwnedCache
+		}
+		return err
+	} else if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return fmt.Errorf("%w: v1 is symlink or non-directory", ErrCachePathUnsafe)
+	}
+	markerPath := filepath.Join(v1, markerFilename)
+	if minfo, err := os.Lstat(markerPath); err != nil {
+		if os.IsNotExist(err) {
+			return ErrNotOwnedCache
+		}
+		return err
+	} else if minfo.Mode()&os.ModeSymlink != 0 || !minfo.Mode().IsRegular() {
+		return fmt.Errorf("%w: MARKER is symlink or non-regular file", ErrCachePathUnsafe)
+	}
+	b, err := readRegularSafe(markerPath, 1024)
 	if err != nil || string(b) != markerContent {
 		return ErrNotOwnedCache
 	}
-	// Acquire non-blocking exclusive lock before clearing to prevent races with active writers (F-003).
+	// Validate every cache subdirectory before acquiring lock or removing anything (AUD-03).
+	for _, sub := range []string{"objects", "manifests", "tmp", "quarantine"} {
+		if err := rejectIfSymlinkOrNonDir(filepath.Join(v1, sub)); err != nil {
+			return err
+		}
+	}
+	idxPath := filepath.Join(v1, "index.json")
+	if iinfo, err := os.Lstat(idxPath); err == nil && (iinfo.Mode()&os.ModeSymlink != 0 || !iinfo.Mode().IsRegular()) {
+		return fmt.Errorf("%w: index.json is symlink or non-regular file", ErrCachePathUnsafe)
+	}
+	// Acquire non-blocking exclusive lock without following symlinks (NEW-02 / F-003).
 	lockPath := filepath.Join(v1, "LOCK")
-	lf, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0600)
+	lf, err := openLockFileSafe(lockPath)
 	if err != nil {
 		return err
 	}
@@ -841,11 +1022,56 @@ func Clear(cacheDir string) error {
 	}
 	defer syscall.Flock(int(lf.Fd()), syscall.LOCK_UN)
 	for _, sub := range []string{"objects", "manifests", "tmp", "quarantine"} {
-		_ = os.RemoveAll(filepath.Join(v1, sub))
-		_ = os.MkdirAll(filepath.Join(v1, sub), 0700)
+		subPath := filepath.Join(v1, sub)
+		if err := rejectIfSymlinkOrNonDir(subPath); err != nil {
+			return err
+		}
+		_ = os.RemoveAll(subPath)
+		_ = os.MkdirAll(subPath, 0700)
 	}
-	_ = os.Remove(filepath.Join(v1, "index.json"))
+	_ = os.Remove(idxPath)
 	return nil
+}
+
+func rejectIfSymlinkOrNonDir(p string) error {
+	info, err := os.Lstat(p)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return fmt.Errorf("%w: symlink or non-directory at %s", ErrCachePathUnsafe, p)
+	}
+	return nil
+}
+
+func openLockFileSafe(lockPath string) (*os.File, error) {
+	if info, err := os.Lstat(lockPath); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("%w: LOCK is symlink or non-regular file", ErrCachePathUnsafe)
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+	lf, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return nil, fmt.Errorf("%w: LOCK is a symlink", ErrCachePathUnsafe)
+		}
+		return nil, err
+	}
+	st, err := lf.Stat()
+	if err != nil {
+		_ = lf.Close()
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		_ = lf.Close()
+		return nil, fmt.Errorf("%w: LOCK is not a regular file", ErrCachePathUnsafe)
+	}
+	return lf, nil
 }
 
 func payloadHash(sum *summary.FuncSummary, depsOut []string) string {

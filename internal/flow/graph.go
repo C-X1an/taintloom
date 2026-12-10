@@ -132,6 +132,9 @@ func uniqueValue(d *json.Decoder, depth int) error {
 	if err != nil {
 		return errors.New("invalid JSON")
 	}
+	if token == nil {
+		return errors.New("null JSON value is not permitted in graph")
+	}
 	delim, ok := token.(json.Delim)
 	if !ok {
 		return nil

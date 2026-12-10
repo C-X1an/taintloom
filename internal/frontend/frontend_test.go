@@ -302,3 +302,135 @@ func TestHostileModuleSecurityCanariesAC016(t *testing.T) {
 		t.Fatalf("snapshot dir must be outside source root")
 	}
 }
+
+// AUD-08, AUD-11, AUD-16, NEW-14 regressions:
+// raw backtick import `C`, bwrap preference + cache path symlink/overlap validation,
+// snapshot Limits exceeded, context cancellation, and real .go file spans in lower diagnostics.
+func TestFrontendHardeningAndLimitsRegressions(t *testing.T) {
+	// AUD-08: raw backtick import `C` must trigger unsupported:cgo.
+	rawCgoDir := writeModule(t, map[string]string{
+		"go.mod":  "module example.org/rawcgo\n\ngo 1.26.0\n",
+		"main.go": "package main\nimport `C`\nfunc main() {}\n",
+	})
+	rawSnap, err := CreateSnapshot(rawCgoDir, t.TempDir(), DefaultLimits())
+	if err != nil {
+		t.Fatalf("raw cgo snapshot failed: %v", err)
+	}
+	defer rawSnap.Close()
+	foundRawCgo := false
+	for _, d := range rawSnap.PreDiagnostics {
+		if d.Code == "unsupported:cgo" && d.File == "main.go" {
+			foundRawCgo = true
+		}
+	}
+	if !foundRawCgo {
+		t.Fatalf("AUD-08 FAILURE: raw backtick import `C` not detected: %+v", rawSnap.PreDiagnostics)
+	}
+
+	// NEW-14: reflect/unsafe diagnostics must record real .go file path + line/col, never pkg path.
+	for _, tc := range []struct {
+		name string
+		imp  string
+		code string
+	}{
+		{"reflect_file_span", `"reflect"`, "unsupported:reflection"},
+		{"unsafe_file_span", `"unsafe"`, "unsupported:unsafe"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := writeModule(t, map[string]string{
+				"go.mod":  "module example.org/spancheck\n\ngo 1.26.0\n",
+				"main.go": "package main\nimport _ " + tc.imp + "\nfunc main() {}\n",
+			})
+			s, err := CreateSnapshot(d, t.TempDir(), DefaultLimits())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			ld, err := Load(context.Background(), s, LoadOptions{TmpDir: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			lp, err := Lower(ld)
+			if err != nil {
+				t.Fatal(err)
+			}
+			matched := false
+			for _, diag := range lp.Diagnostics {
+				if diag.Code == tc.code {
+					if diag.File != "main.go" || diag.Line != 2 {
+						t.Fatalf("NEW-14 FAILURE: diagnostic file=%q line=%d want main.go:2", diag.File, diag.Line)
+					}
+					matched = true
+				}
+			}
+			if !matched {
+				t.Fatalf("missing %s diagnostic: %+v", tc.code, lp.Diagnostics)
+			}
+		})
+	}
+
+	// AUD-11: reject symlinked or source-overlapping --go-cache / --go-mod-cache paths.
+	cleanDir := writeModule(t, map[string]string{
+		"go.mod":  "module example.org/clean\n\ngo 1.26.0\n",
+		"main.go": "package main\nfunc main() {}\n",
+	})
+	cleanSnap, err := CreateSnapshot(cleanDir, t.TempDir(), DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanSnap.Close()
+
+	symCache := filepath.Join(t.TempDir(), "sym_gocache")
+	realTarget := t.TempDir()
+	if err := os.Symlink(realTarget, symCache); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(context.Background(), cleanSnap, LoadOptions{GoCacheDir: symCache, TmpDir: t.TempDir()}); err == nil {
+		t.Fatal("AUD-11 FAILURE: accepted symlink --go-cache")
+	}
+	if _, err := Load(context.Background(), cleanSnap, LoadOptions{GoModCacheDir: symCache, TmpDir: t.TempDir()}); err == nil {
+		t.Fatal("AUD-11 FAILURE: accepted symlink --go-mod-cache")
+	}
+	if _, err := Load(context.Background(), cleanSnap, LoadOptions{GoCacheDir: filepath.Join(cleanDir, "inside_cache"), TmpDir: t.TempDir()}); err == nil {
+		t.Fatal("AUD-11 FAILURE: accepted --go-cache overlapping source root")
+	}
+	symToSrc := filepath.Join(t.TempDir(), "sym_src")
+	if err := os.Symlink(cleanDir, symToSrc); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(context.Background(), cleanSnap, LoadOptions{GoModCacheDir: filepath.Join(symToSrc, "mod"), TmpDir: t.TempDir()}); err == nil {
+		t.Fatal("AUD-11 FAILURE: accepted --go-mod-cache overlapping source root via ancestor symlink")
+	}
+	// Ambient GOCACHE symlink/overlap must be ignored safely (load still succeeds using owned fallback).
+	t.Setenv("GOCACHE", symToSrc)
+	loadedAmb, err := Load(context.Background(), cleanSnap, LoadOptions{TmpDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("load failed with unsafe ambient GOCACHE: %v", err)
+	}
+	if loadedAmb.Toolchain.Isolation != "linux_netns_bwrap" && loadedAmb.Toolchain.Isolation != "linux_netns" {
+		t.Fatalf("unexpected isolation mode: %s", loadedAmb.Toolchain.Isolation)
+	}
+
+	// AUD-16: Snapshot Limits exceeded (MaxFiles, MaxFileBytes, MaxTotalBytes).
+	limDir := writeModule(t, map[string]string{
+		"go.mod":  "module example.org/lim\n\ngo 1.26.0\n",
+		"main.go": "package main\nfunc main() { _ = \"" + strings.Repeat("A", 500) + "\" }\n",
+		"b.go":    "package main\nfunc b() {}\n",
+	})
+	if _, err := CreateSnapshot(limDir, t.TempDir(), Limits{MaxFiles: 2, MaxFileBytes: 1 << 20, MaxTotalBytes: 1 << 20}); !errors.Is(err, ErrInputLimit) {
+		t.Fatalf("expected ErrInputLimit for MaxFiles, got %v", err)
+	}
+	if _, err := CreateSnapshot(limDir, t.TempDir(), Limits{MaxFiles: 10, MaxFileBytes: 100, MaxTotalBytes: 1 << 20}); !errors.Is(err, ErrInputLimit) {
+		t.Fatalf("expected ErrInputLimit for MaxFileBytes, got %v", err)
+	}
+	if _, err := CreateSnapshot(limDir, t.TempDir(), Limits{MaxFiles: 10, MaxFileBytes: 1 << 20, MaxTotalBytes: 200}); !errors.Is(err, ErrInputLimit) {
+		t.Fatalf("expected ErrInputLimit for MaxTotalBytes, got %v", err)
+	}
+
+	// AUD-16: Context cancellation in Go source loader.
+	cctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := Load(cctx, cleanSnap, LoadOptions{TmpDir: t.TempDir()}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled from Load, got %v", err)
+	}
+}

@@ -56,13 +56,13 @@ Exit codes:
 
 ```mermaid
 flowchart LR
-    Src[Untrusted Go module] --> Snap[Immutable bounded snapshot + escape checks]
-    Snap --> Load[Offline loader in Linux netns]
-    Load --> SSA[Typed SSA + RTA + unsupported diagnostics]
-    SSA --> Inc[Union old+new invalidation & SHA256 cache]
-    Pol[Operator exact-symbol policy] --> Sum[Tarjan SCC summaries & depth-2 heap]
+    Src["Untrusted Go module"] --> Snap["Immutable bounded snapshot + escape checks"]
+    Snap --> Load["Offline loader in Linux netns"]
+    Load --> SSA["Typed SSA + RTA + unsupported diagnostics"]
+    SSA --> Inc["Union old+new invalidation & SHA256 cache"]
+    Pol["Operator exact-symbol policy"] --> Sum["Tarjan SCC summaries & depth-2 heap"]
     Inc <--> Sum
-    Sum --> Rep[Bounded JSON / SARIF 2.1.0 / escaped HTML]
+    Sum --> Rep["Bounded JSON / SARIF 2.1.0 / escaped HTML"]
 ```
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) and [API_SPEC.md](API_SPEC.md) for exact contracts.

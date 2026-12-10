@@ -208,3 +208,79 @@ func TestOutputByteCapDeterministicAC027(t *testing.T) {
 		t.Fatalf("clean POSIX path altered: %q", got)
 	}
 }
+
+// AUD-02 & AUD-09 regressions: control-character traversal bypass in SafeRelativeURI
+// and exact returned-vs-serialized agreement when trimming diagnostics in renderCapped.
+func TestSafeRelativeURIControlCharBypassAndDiagCapAgreement(t *testing.T) {
+	// AUD-02: control chars stripped BEFORE traversal/leading-slash/scheme checks.
+	for _, tc := range []struct {
+		raw  string
+		want string
+	}{
+		{".\x01./etc/passwd", "sanitized-path"},
+		{"/\x01/etc/passwd", "sanitized-path"},
+		{"/etc/passwd", "sanitized-path"},
+		{"a/b/../../../etc/passwd", "sanitized-path"},
+		{"jav\x01ascript:alert(1)", "sanitized-uri"},
+		{"fi\x01le:///etc/passwd", "sanitized-uri"},
+		{"C:\\Windows\\System32\\cmd.exe", "sanitized-path"},
+		{"\x00\x01\x1f", "unknown"},
+	} {
+		got := SafeRelativeURI(tc.raw)
+		if got != tc.want {
+			t.Fatalf("SafeRelativeURI(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+		if strings.HasPrefix(got, "/") || strings.Contains(got, "..") || strings.Contains(got, ":") {
+			t.Fatalf("SafeRelativeURI(%q) returned unsafe URI %q", tc.raw, got)
+		}
+	}
+
+	// AUD-09: when diagnostics exceed maxBytes (with 0 findings), returned SourceReport
+	// MUST equal the serialized JSON bytes with zero duplicate output_budget entries.
+	rep := syntheticHostileReport()
+	rep.Findings = []summary.SourceFinding{}
+	rep.Diagnostics = nil
+	for i := 0; i < 60; i++ {
+		rep.Diagnostics = append(rep.Diagnostics, frontend.Diagnostic{
+			Code:    "unsupported:unknown_call",
+			Message: fmt.Sprintf("unmodelled call #%03d %s", i, strings.Repeat("x", 60)),
+			File:    "main.go",
+			Line:    i + 1,
+			Col:     1,
+		})
+	}
+	rawBytes, finalRep, err := RenderJSON(rep, 4096)
+	if err != nil {
+		t.Fatalf("RenderJSON diag cap failed: %v", err)
+	}
+	if len(rawBytes) > 4096 {
+		t.Fatalf("output %d exceeded 4096", len(rawBytes))
+	}
+	var decoded SourceReport
+	if err := json.Unmarshal(rawBytes, &decoded); err != nil {
+		t.Fatalf("invalid capped JSON: %v", err)
+	}
+	reEncodedFinal, _ := json.MarshalIndent(finalRep, "", "  ")
+	reEncodedFinal = append(reEncodedFinal, '\n')
+	if !bytes.Equal(rawBytes, reEncodedFinal) {
+		t.Fatalf("AUD-09 FAILURE: returned SourceReport differs from serialized bytes!\nserialized=%s\nreturned=%s", string(rawBytes), string(reEncodedFinal))
+	}
+	budgetDiagCount := 0
+	for _, d := range decoded.Diagnostics {
+		if d.Code == "output_budget" {
+			budgetDiagCount++
+		}
+	}
+	if budgetDiagCount != 1 {
+		t.Fatalf("expected exactly 1 output_budget diagnostic, got %d: %+v", budgetDiagCount, decoded.Diagnostics)
+	}
+	budgetReasonCount := 0
+	for _, r := range decoded.Reasons {
+		if r == "output_budget" {
+			budgetReasonCount++
+		}
+	}
+	if budgetReasonCount != 1 {
+		t.Fatalf("expected exactly 1 output_budget reason, got %d: %+v", budgetReasonCount, decoded.Reasons)
+	}
+}

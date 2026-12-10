@@ -353,6 +353,10 @@ func StartFastSession(snap *Snapshot, tc ToolchainInfo, manifest *FrontendManife
 	if err := fs.buildPackagesForFiles(changedGoFiles); err != nil {
 		return nil, ErrFastPathIneligible
 	}
+	// Verify every expected function from each edited file was actually realized (NEW-01).
+	if err := fs.verifyExpectedFuncsRealized(changedGoFiles); err != nil {
+		return nil, err
+	}
 	for id, fu := range fs.realizedFuncs {
 		fs.ChangedFuncs[id] = fu
 	}
@@ -392,7 +396,26 @@ func (fs *FastSession) MaterializeFiles(extraFiles map[string]bool) error {
 	if len(toBuild) == 0 {
 		return nil
 	}
-	return fs.buildPackagesForFiles(toBuild)
+	if err := fs.buildPackagesForFiles(toBuild); err != nil {
+		return err
+	}
+	return fs.verifyExpectedFuncsRealized(toBuild)
+}
+
+func (fs *FastSession) verifyExpectedFuncsRealized(files map[string]bool) error {
+	for rel := range files {
+		fm, ok := fs.fileMetaByRel[rel]
+		if !ok {
+			return ErrFastPathIneligible
+		}
+		for _, expectedID := range fm.FuncIDs {
+			fu, ok := fs.realizedFuncs[expectedID]
+			if !ok || fu == nil || fu.Fn == nil {
+				return ErrFastPathIneligible
+			}
+		}
+	}
+	return nil
 }
 
 // BuildLoweredProgram constructs a LoweredProgram combining realized SSA FuncUnits
@@ -520,7 +543,7 @@ func (fs *FastSession) buildPackagesForFiles(targetFiles map[string]bool) error 
 		}
 		tcfg := &types.Config{
 			Importer:                 imp,
-			DisableUnusedImportCheck: true,
+			DisableUnusedImportCheck: false,
 		}
 		tp, err := tcfg.Check(pkgPath, fs.fset, astFiles, info)
 		if err != nil {
@@ -649,62 +672,6 @@ func (fs *FastSession) buildPackagesForFiles(targetFiles map[string]bool) error 
 	return nil
 }
 
-// FastLowerIncremental is a convenience wrapper running both phases of FastSession.
-func FastLowerIncremental(
-	snap *Snapshot,
-	tc ToolchainInfo,
-	manifest *FrontendManifest,
-	computeInvalidated func(changedDescs map[string]FuncMeta) map[string]bool,
-) (*LoweredProgram, *FrontendManifest, error) {
-	fs, err := StartFastSession(snap, tc, manifest)
-	if err != nil {
-		return nil, nil, err
-	}
-	if len(fs.ChangedFiles) == 0 {
-		return fs.BuildLoweredProgram()
-	}
-	changedMeta := make(map[string]FuncMeta, len(fs.ChangedFuncs))
-	for id, fu := range fs.ChangedFuncs {
-		if len(fu.Diagnostics) > 0 {
-			return nil, nil, ErrFastPathIneligible
-		}
-		changedMeta[id] = FuncMeta{
-			ID:            fu.ID,
-			PkgPath:       fu.PkgPath,
-			File:          fu.Span.File,
-			BodyHash:      fu.BodyHash,
-			HasReceiver:   fu.HasReceiver,
-			ParamCount:    fu.ParamCount,
-			ResultCount:   fu.ResultCount,
-			Variadic:      fu.Variadic,
-			DirectCallees: append([]string(nil), fu.DirectCallees...),
-		}
-	}
-	invalidated := computeInvalidated(changedMeta)
-	funcFileByID := make(map[string]string, len(manifest.Funcs))
-	for _, fm := range manifest.Funcs {
-		funcFileByID[fm.ID] = fm.File
-	}
-	extraFiles := map[string]bool{}
-	for id := range invalidated {
-		if _, already := fs.ChangedFuncs[id]; already {
-			continue
-		}
-		rel := funcFileByID[id]
-		if rel == "" {
-			if strings.HasSuffix(id, ".init") {
-				continue
-			}
-			return nil, nil, ErrFastPathIneligible
-		}
-		extraFiles[rel] = true
-	}
-	if err := fs.MaterializeFiles(extraFiles); err != nil {
-		return nil, nil, err
-	}
-	return fs.BuildLoweredProgram()
-}
-
 type fastImporter struct {
 	fset        *token.FileSet
 	checkedPkgs map[string]*types.Package
@@ -805,9 +772,16 @@ func extractDeclDigestAndStub(fset *token.FileSet, af *ast.File, raw []byte) (st
 		trim := strings.TrimSpace(line)
 		if strings.HasPrefix(trim, "//go:build") || strings.HasPrefix(trim, "// +build") {
 			buildLines = append(buildLines, trim)
-		} else if strings.HasPrefix(trim, "//go:") {
-			// Special compiler directives (//go:linkname, //go:embed, //go:cgo_*, etc.) fall back to full load.
+		} else if strings.HasPrefix(trim, "//go:") || strings.HasPrefix(trim, "//line") || strings.Contains(line, "/*line") {
+			// Special compiler directives (//go:linkname, //go:embed, //go:cgo_*, //line, /*line) fall back to full load (NEW-01).
 			return "", "", false
+		}
+	}
+	for _, cg := range af.Comments {
+		for _, c := range cg.List {
+			if strings.HasPrefix(c.Text, "//line") || strings.HasPrefix(c.Text, "/*line") {
+				return "", "", false
+			}
 		}
 	}
 

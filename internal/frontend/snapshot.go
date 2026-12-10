@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -350,7 +351,10 @@ func scanGoFilePreDiagnostics(relSlash string, data []byte, out *[]Diagnostic) {
 		return
 	}
 	for _, imp := range file.Imports {
-		val := strings.Trim(imp.Path.Value, `"`)
+		val, err := strconv.Unquote(imp.Path.Value)
+		if err != nil {
+			val = strings.Trim(imp.Path.Value, "\"`")
+		}
 		if val == "C" {
 			pos := fset.Position(imp.Pos())
 			*out = append(*out, Diagnostic{

@@ -73,7 +73,7 @@ def main() -> int:
         cmds = [
             ['make', 'toolchain-check'],
             ['make', 'bootstrap'],
-            ['make', 'build', 'fmt-check', 'lint', 'typecheck', 'unit', 'integration', 'acceptance-full', 'security-local', 'demo', 'demo-source'],
+            ['make', 'build', 'fmt-check', 'lint', 'typecheck', 'unit', 'integration', 'property', 'fuzz', 'acceptance-full', 'security-local', 'demo', 'demo-source'],
         ]
         for cmd in cmds:
             p = subprocess.run(cmd, cwd=target, env=env, timeout=600)

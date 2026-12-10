@@ -100,6 +100,10 @@ func TestInvalidGraphs(t *testing.T) {
 		`{"version":1,"nodes":[],"edges":null}`,
 		`{"version":1,"nodes":[{"id":"a","kind":"flow","labels":null}],"edges":[]}`,
 		`{"version":1,"nodes":[null],"edges":[]}`,
+		// AUD-06: null elements inside JSON arrays rejected
+		`{"version":1,"nodes":[{"id":"a","kind":"source","labels":[null]}],"edges":[]}`,
+		`{"version":1,"nodes":[{"id":"a","kind":"sanitize","cleans":[null]}],"edges":[]}`,
+		`{"version":1,"nodes":[{"id":"a","kind":"sink","accepts":[null]}],"edges":[]}`,
 	}
 	for _, s := range bad {
 		if _, e := Decode(strings.NewReader(s)); e == nil {
@@ -154,6 +158,15 @@ func TestStructuralLimits(t *testing.T) {
 	}
 	if _, e := Analyze(nil, fixture(), 1); e == nil {
 		t.Fatal("nil context accepted")
+	}
+	// AUD-16: MaxNodes+1 and MaxEdges+1 rejected by Validate()
+	overNodes := Graph{Version: 1, Nodes: make([]Node, MaxNodes+1)}
+	if e := overNodes.Validate(); e == nil {
+		t.Fatal("MaxNodes+1 accepted")
+	}
+	overEdges := Graph{Version: 1, Nodes: []Node{{ID: "a", Kind: "flow"}}, Edges: make([]Edge, MaxEdges+1)}
+	if e := overEdges.Validate(); e == nil {
+		t.Fatal("MaxEdges+1 accepted")
 	}
 }
 func FuzzDecode(f *testing.F) {

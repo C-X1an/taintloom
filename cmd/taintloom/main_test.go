@@ -213,4 +213,34 @@ func main() { sink.Exec(forward(io.Read())) }
 	}, &out, &errBuf); code != 2 || out.Len() != 0 {
 		t.Fatalf("expected exit 2 and empty stdout for tiny cap, got code=%d outLen=%d", code, out.Len())
 	}
+
+	// 8. NEW-12 regression: reject --output beneath ANY symlinked ancestor directory
+	// (even when pointing outside sourceRoot and when intermediate subdirs do not exist yet).
+	outsideTarget := t.TempDir()
+	existingSub := filepath.Join(outsideTarget, "existing_sub")
+	if err := os.MkdirAll(existingSub, 0700); err != nil {
+		t.Fatal(err)
+	}
+	symOut := filepath.Join(t.TempDir(), "sym_out")
+	if err := os.Symlink(outsideTarget, symOut); err != nil {
+		t.Fatal(err)
+	}
+	for _, badOut := range []string{
+		filepath.Join(symOut, "nonexistent_sub", "report.json"),
+		filepath.Join(symOut, "existing_sub", "report.json"),
+	} {
+		out.Reset()
+		errBuf.Reset()
+		if code := run(context.Background(), []string{
+			"analyze", "--root", srcDir, "--policy", polPath, "--no-cache", "--output", badOut,
+		}, &out, &errBuf); code != 2 {
+			t.Fatalf("NEW-12 FAILURE: expected exit 2 for symlink ancestor output %s, got %d", badOut, code)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(outsideTarget, "nonexistent_sub")); err == nil {
+		t.Fatal("NEW-12 FAILURE: created subdirectory through symlinked ancestor")
+	}
+	if _, err := os.Stat(filepath.Join(existingSub, "report.json")); err == nil {
+		t.Fatal("NEW-12 FAILURE: wrote report through symlinked ancestor")
+	}
 }

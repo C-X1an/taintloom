@@ -14,7 +14,7 @@ bootstrap:
 	@mkdir -p .work/bin .work/cache/go-build .work/cache/go-mod .work/tmp .work/evidence
 	$(PYTHON) scripts/bootstrap.py
 build: bootstrap
-	go build -trimpath -o .work/bin/taintloom ./cmd/taintloom
+	go build -trimpath -buildvcs=false -o .work/bin/taintloom ./cmd/taintloom
 fmt:
 	gofmt -w cmd internal
 fmt-check:
@@ -59,4 +59,4 @@ disk:
 toolchain-check:
 	@test "$$(go env GOVERSION)" = "go$$(cat .go-version)" || { echo 'NOT RUN: release requires exact supported .go-version; compatibility compiler is not release evidence.'; exit 3; }
 verify-kernel: bootstrap integrity fmt-check lint typecheck unit race integration property
-verify-release: toolchain-check verify-kernel acceptance-full mutation security-local security-online demo demo-source
+verify-release: toolchain-check verify-kernel acceptance-full fuzz mutation security-local security-online demo demo-source clean-verify

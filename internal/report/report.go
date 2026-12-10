@@ -133,18 +133,25 @@ func renderCapped(
 		return raw, rep, nil
 	}
 
-	// Mark incomplete with output_budget and binary-search finding count.
+	// Mark incomplete with output_budget (deduplicated) and binary-search finding count.
 	rep.Coverage = "INCOMPLETE"
 	rep.Disclaimer = DisclaimerFor("INCOMPLETE")
 	rep.Reasons = addUniqueSorted(rep.Reasons, "output_budget")
-	rep.Diagnostics = frontend.SortDiagnostics(append(rep.Diagnostics, frontend.Diagnostic{
+	budgetDiag := frontend.Diagnostic{
 		Code:    "output_budget",
 		Message: fmt.Sprintf("report truncated deterministically to fit <= %d byte ceiling", maxBytes),
-	}))
+	}
+	baseDiags := make([]frontend.Diagnostic, 0, len(rep.Diagnostics))
+	for _, d := range rep.Diagnostics {
+		if d.Code != "output_budget" {
+			baseDiags = append(baseDiags, d)
+		}
+	}
+	rep.Diagnostics = frontend.SortDiagnostics(append(append([]frontend.Diagnostic(nil), baseDiags...), budgetDiag))
 
 	allFindings := rep.Findings
 	lo, hi := 0, len(allFindings)
-	bestCount := -1
+	var bestCand SourceReport
 	var bestBytes []byte
 	for lo <= hi {
 		mid := lo + (hi-lo)/2
@@ -159,52 +166,7 @@ func renderCapped(
 			return nil, rep, err
 		}
 		if len(b) <= maxBytes {
-			bestCount = mid
-			bestBytes = b
-			lo = mid + 1
-		} else {
-			hi = mid - 1
-		}
-	}
-	if bestCount >= 0 {
-		if bestCount == 0 {
-			rep.Findings = []summary.SourceFinding{}
-		} else {
-			rep.Findings = allFindings[:bestCount]
-		}
-		return bestBytes, rep, nil
-	}
-
-	// Even with 0 findings, diagnostics list exceeded maxBytes -> trim diagnostics while keeping output_budget.
-	rep.Findings = []summary.SourceFinding{}
-	allDiags := rep.Diagnostics
-	lo, hi = 0, len(allDiags)
-	bestDiag := 0
-	bestBytes = nil
-	for lo <= hi {
-		mid := lo + (hi-lo)/2
-		cand := rep
-		ds := make([]frontend.Diagnostic, 0, mid+1)
-		hasBudget := false
-		for i := 0; i < mid && i < len(allDiags); i++ {
-			if allDiags[i].Code == "output_budget" {
-				hasBudget = true
-			}
-			ds = append(ds, allDiags[i])
-		}
-		if !hasBudget {
-			ds = append(ds, frontend.Diagnostic{
-				Code:    "output_budget",
-				Message: "report truncated deterministically to fit output byte ceiling",
-			})
-		}
-		cand.Diagnostics = frontend.SortDiagnostics(ds)
-		b, err := render(cand)
-		if err != nil {
-			return nil, rep, err
-		}
-		if len(b) <= maxBytes {
-			bestDiag = mid
+			bestCand = cand
 			bestBytes = b
 			lo = mid + 1
 		} else {
@@ -212,12 +174,40 @@ func renderCapped(
 		}
 	}
 	if bestBytes != nil {
-		ds := append([]frontend.Diagnostic(nil), allDiags[:bestDiag]...)
-		rep.Diagnostics = frontend.SortDiagnostics(append(ds, frontend.Diagnostic{
-			Code:    "output_budget",
-			Message: "report truncated deterministically to fit output byte ceiling",
-		}))
-		return bestBytes, rep, nil
+		return bestBytes, bestCand, nil
+	}
+
+	// Even with 0 findings, diagnostics list exceeded maxBytes -> trim non-budget diagnostics
+	// while keeping exactly one canonical output_budget diagnostic (AUD-09).
+	rep.Findings = []summary.SourceFinding{}
+	trimDiags := frontend.SortDiagnostics(append([]frontend.Diagnostic(nil), baseDiags...))
+	shortBudgetDiag := frontend.Diagnostic{
+		Code:    "output_budget",
+		Message: "report truncated deterministically to fit output byte ceiling",
+	}
+	lo, hi = 0, len(trimDiags)
+	bestBytes = nil
+	for lo <= hi {
+		mid := lo + (hi-lo)/2
+		cand := rep
+		ds := make([]frontend.Diagnostic, 0, mid+1)
+		ds = append(ds, trimDiags[:mid]...)
+		ds = append(ds, shortBudgetDiag)
+		cand.Diagnostics = frontend.SortDiagnostics(ds)
+		b, err := render(cand)
+		if err != nil {
+			return nil, rep, err
+		}
+		if len(b) <= maxBytes {
+			bestCand = cand
+			bestBytes = b
+			lo = mid + 1
+		} else {
+			hi = mid - 1
+		}
+	}
+	if bestBytes != nil {
+		return bestBytes, bestCand, nil
 	}
 
 	// Minimal envelope fallback (only output_budget reason).
@@ -253,35 +243,41 @@ func (r *SourceReport) NormalizeEmptySlices() {
 }
 
 // SafeRelativeURI ensures artifact URIs in SARIF/HTML are safe, relative,
-// scheme-free, traversal-free POSIX paths (API_SPEC.md / TH-007).
+// scheme-free, traversal-free POSIX paths (API_SPEC.md / TH-007 / AUD-02).
 func SafeRelativeURI(raw string) string {
-	s := strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/"))
+	// Strip ASCII control characters BEFORE scheme/slash/traversal checks so
+	// inputs like ".\x01./etc/passwd" or "/\x01/etc/passwd" cannot bypass normalization.
+	var stripped strings.Builder
+	stripped.Grow(len(raw))
+	for _, r := range raw {
+		if r >= 0x20 && r != 0x7f {
+			stripped.WriteRune(r)
+		}
+	}
+	s := strings.TrimSpace(strings.ReplaceAll(stripped.String(), "\\", "/"))
 	if s == "" {
 		return "unknown"
 	}
-	// Reject URI schemes (http:, https:, file:, javascript:, etc.) and Windows drive prefixes.
-	if strings.Contains(s, "://") || strings.Contains(strings.ToLower(s), "javascript:") || strings.Contains(strings.ToLower(s), "data:") {
+	// Reject URI schemes (http:, https:, file:, javascript:, data:, etc.) and Windows drive prefixes.
+	low := strings.ToLower(s)
+	if strings.Contains(s, "://") || strings.Contains(low, "javascript:") || strings.Contains(low, "data:") || strings.Contains(low, "file:") {
 		return "sanitized-uri"
 	}
-	s = strings.TrimLeft(s, "/")
-	cleaned := path.Clean(s)
-	if cleaned == "." || cleaned == "" || cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.Contains(cleaned, ":") {
+	if strings.HasPrefix(s, "/") {
 		return "sanitized-path"
 	}
-	// Strip ASCII control characters.
-	var b strings.Builder
-	for _, r := range cleaned {
-		if r >= 0x20 && r != 0x7f {
-			b.WriteRune(r)
-		}
-	}
-	out := b.String()
-	if out == "" {
-		return "unknown"
+	cleaned := path.Clean(s)
+	if cleaned == "." || cleaned == "" || cleaned == ".." ||
+		strings.HasPrefix(cleaned, "../") || strings.HasPrefix(cleaned, "/") ||
+		strings.Contains(cleaned, ":") {
+		return "sanitized-path"
 	}
 	// Percent-encode each POSIX path segment per RFC 3986 (required by OASIS SARIF 2.1.0 uri-reference).
-	segs := strings.Split(out, "/")
+	segs := strings.Split(cleaned, "/")
 	for i, seg := range segs {
+		if seg == "" || seg == "." || seg == ".." {
+			return "sanitized-path"
+		}
 		segs[i] = url.PathEscape(seg)
 	}
 	return strings.Join(segs, "/")

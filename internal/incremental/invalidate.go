@@ -384,21 +384,25 @@ func tryFastAnalyze(
 			if serr != nil {
 				return nil, nil, false, serr
 			}
+			// AUD-10: if cold-equivalent cumulative work reaches maxWork or any budget
+			// truncation occurred, abort fast-path and fall back to cold full analysis so
+			// partial findings and work_budget match cold byte-for-byte (INV-4 / AC-013).
+			if res1.EquivalentWork >= maxWork || hasTruncationReason(res1.Reasons) {
+				return nil, nil, false, nil
+			}
 			// Check exact early-cutoff condition: EVERY changed function produced an
 			// identical exported summary interface (Origins, Flows, Sinks) and zero new diagnostics!
-			earlyCutoffOK := !hasTruncationReason(res1.Reasons)
-			if earlyCutoffOK {
-				for id := range directDirty {
-					newSum := res1.Summaries[id]
-					oldSum := oldDirtySummaries[id]
-					if oldSum != nil && len(oldSum.Diagnostics) > 0 {
-						earlyCutoffOK = false
-						break
-					}
-					if newSum == nil || oldSum == nil || len(newSum.Diagnostics) > 0 || !summaryInterfaceEqual(oldSum, newSum) {
-						earlyCutoffOK = false
-						break
-					}
+			earlyCutoffOK := true
+			for id := range directDirty {
+				newSum := res1.Summaries[id]
+				oldSum := oldDirtySummaries[id]
+				if oldSum != nil && len(oldSum.Diagnostics) > 0 {
+					earlyCutoffOK = false
+					break
+				}
+				if newSum == nil || oldSum == nil || len(newSum.Diagnostics) > 0 || !summaryInterfaceEqual(oldSum, newSum) {
+					earlyCutoffOK = false
+					break
 				}
 			}
 			if earlyCutoffOK {
@@ -411,14 +415,12 @@ func tryFastAnalyze(
 				publishCacheUpdate(store, expectedEnvID, lp1, newDescs, res1, reusedHashes, updatedMan1, rr)
 				return lp1, rr, true, nil
 			}
-			if !hasTruncationReason(res1.Reasons) {
-				phase1Reused = reused
-				phase1ReusedHashes = reusedHashes
-				phase1Computed = make(map[string]*summary.FuncSummary, len(directDirty))
-				for id := range directDirty {
-					if s := res1.Summaries[id]; s != nil {
-						phase1Computed[id] = s
-					}
+			phase1Reused = reused
+			phase1ReusedHashes = reusedHashes
+			phase1Computed = make(map[string]*summary.FuncSummary, len(directDirty))
+			for id := range directDirty {
+				if s := res1.Summaries[id]; s != nil {
+					phase1Computed[id] = s
 				}
 			}
 		}
@@ -490,6 +492,11 @@ func tryFastAnalyze(
 			})
 			if serr != nil {
 				return nil, nil, false, serr
+			}
+			// AUD-10: if cold-equivalent cumulative work (Phase 1 + Phase 2 + reused) reaches
+			// maxWork or triggers truncation, fall back to full cold run for exact INV-4 equality.
+			if res2.EquivalentWork >= maxWork || hasTruncationReason(res2.Reasons) {
+				return nil, nil, false, nil
 			}
 			// Report true counts: phase1Computed were freshly computed this run, not cache hits.
 			res2.Stats.SummariesReused = len(cleanHashes)
@@ -729,6 +736,26 @@ func AnalyzeIncrementalWithManifest(
 	})
 	if err != nil {
 		return nil, err
+	}
+	// AUD-10: when cache reuse occurred and cumulative cold-equivalent work reaches maxWork
+	// or any work_budget truncation occurred, fall back cleanly to cold analysis so partial
+	// findings and work_budget status match cold byte-for-byte (INV-4 / AC-013).
+	if len(reused) > 0 && (res.EquivalentWork >= maxWork || hasTruncationReason(res.Reasons)) {
+		for _, id := range lp.SortedFuncIDs {
+			if lp.Funcs[id].Fn == nil {
+				return nil, ErrNeedFullLoad
+			}
+		}
+		res, err = summary.Analyze(ctx, lp, pol, summary.Options{
+			MaxWork:         maxWork,
+			ReusedSummaries: nil,
+		})
+		if err != nil {
+			return nil, err
+		}
+		rr.CacheFallback = true
+		rr.InvalidatedCount = len(lp.Funcs)
+		reusedHashes = map[string]string{}
 	}
 	rr.Summary = res
 

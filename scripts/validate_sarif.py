@@ -101,6 +101,12 @@ def validate_node(root: dict[str, Any], schema: dict[str, Any], val: Any, path: 
                     errors.append(f"{path}: {val} <= exclusiveMinimum {schema['minimum']}")
             elif val < schema["minimum"]:
                 errors.append(f"{path}: {val} < minimum {schema['minimum']}")
+        if "maximum" in schema:
+            if schema.get("exclusiveMaximum"):
+                if val >= schema["maximum"]:
+                    errors.append(f"{path}: {val} >= exclusiveMaximum {schema['maximum']}")
+            elif val > schema["maximum"]:
+                errors.append(f"{path}: {val} > maximum {schema['maximum']}")
 
     if isinstance(val, list):
         if "minItems" in schema and len(val) < schema["minItems"]:

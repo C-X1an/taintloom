@@ -55,6 +55,14 @@ func TestRejectMalformedPolicies(t *testing.T) {
 		`{"version":1,"models":[{"symbol":"example.org/p.*","kind":"sanitizer","args":[0],"results":[0],"categories":["path"]}]}`,
 		`{"version":1,"models":[{"symbol":"example.org/p.F","kind":"sanitizer","args":[0],"results":[-1],"categories":["path"]}]}`,
 		`{"version":1,"models":[{"symbol":"example.org/p.F","kind":"bogus","args":[0]}]}`,
+		// AUD-06: invalid method names in receiver syntax and null elements inside arrays
+		`{"version":1,"models":[{"symbol":"(*example.org/p.Type).<script>","kind":"sink","args":[0]}]}`,
+		`{"version":1,"models":[{"symbol":"(*example.org/p.Type).*","kind":"sink","args":[0]}]}`,
+		`{"version":1,"models":[{"symbol":"(example.org/p.Type).Bad!Name","kind":"sink","args":[0]}]}`,
+		`{"version":1,"models":[{"symbol":"example.org/p.F","kind":"sink","args":[null]}]}`,
+		`{"version":1,"models":[{"symbol":"example.org/p.F","kind":"source","results":[null],"categories":["untrusted"]}]}`,
+		`{"version":1,"models":[{"symbol":"example.org/p.F","kind":"source","results":[0],"categories":[null]}]}`,
+		`{"version":1,"models":[null]}`,
 	}
 	for _, s := range bad {
 		if _, err := Decode(strings.NewReader(s)); err == nil {

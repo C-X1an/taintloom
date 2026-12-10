@@ -55,6 +55,13 @@ CASE_MAINS = {
     "E18_unsupported_cgo_inc": 'package main\nimport "C"\nfunc main() {}\n',
     "E19_unsupported_channel_inc": 'package main\nfunc main() { c := make(chan int, 1); c <- 1; _ = <-c }\n',
     "E20_unsupported_goroutine_inc": 'package main\nfunc work() {}\nfunc main() { go work() }\n',
+    "E21_unsupported_assembly_inc": 'package main\nfunc asmStub(x int) int\nfunc main() { _ = asmStub(1) }\n',
+}
+
+CASE_EXTRA_FILES = {
+    "E21_unsupported_assembly_inc": {
+        "asm_stub.s": "// stub assembly file for AC-012 unsupported:assembly evaluation\n",
+    },
 }
 
 
@@ -83,6 +90,10 @@ def main() -> int:
                 fp_out.parent.mkdir(parents=True, exist_ok=True)
                 fp_out.write_text(body)
             (mod_dir / "main.go").write_text(CASE_MAINS[cid])
+            for rel, body in CASE_EXTRA_FILES.get(cid, {}).items():
+                ep = mod_dir / rel
+                ep.parent.mkdir(parents=True, exist_ok=True)
+                ep.write_text(body)
 
             p = subprocess.run(
                 [args.binary, "analyze", "--root", str(mod_dir), "--policy", str(pol_path), "--no-cache"],
@@ -93,7 +104,8 @@ def main() -> int:
             ok = p.returncode == c["expected_exit"]
             rep = json.loads(p.stdout) if p.stdout.strip() else {}
             cov = rep.get("coverage")
-            nfind = len(rep.get("findings", []))
+            findings = rep.get("findings", [])
+            nfind = len(findings)
             reasons = rep.get("reasons", [])
 
             if cov != c["expected_coverage"] or nfind != c["expected_findings"]:
@@ -101,8 +113,33 @@ def main() -> int:
             if c.get("expected_reason") and c["expected_reason"] not in reasons:
                 ok = False
 
+            # AUD-15: Independently assert finding category, sink symbol, real .go source locations,
+            # and witness invariants on every positive finding!
+            witness_errors: list[str] = []
+            if c["kind"] == "positive" and nfind >= 1:
+                for finding in findings:
+                    if finding.get("category") != c["category"]:
+                        witness_errors.append(f"category {finding.get('category')!r} != {c['category']!r}")
+                    if c.get("expected_sink") and finding.get("sink", {}).get("symbol") != c["expected_sink"]:
+                        witness_errors.append(f"sink {finding.get('sink', {}).get('symbol')!r} != {c['expected_sink']!r}")
+                    for ep_name in ("source", "sink"):
+                        ep_obj = finding.get(ep_name, {})
+                        if not str(ep_obj.get("file", "")).endswith(".go") or ep_obj.get("line", 0) < 1 or ep_obj.get("col", 0) < 1:
+                            witness_errors.append(f"invalid {ep_name} span: {ep_obj}")
+                    witness = finding.get("witness", [])
+                    if len(witness) < 2:
+                        witness_errors.append(f"witness too short: {len(witness)}")
+                    else:
+                        if witness[0].get("kind") != "source" or witness[-1].get("kind") != "sink":
+                            witness_errors.append(f"witness endpoints invalid: {witness[0].get('kind')}..{witness[-1].get('kind')}")
+                        for st in witness:
+                            if not str(st.get("file", "")).endswith(".go") or st.get("line", 0) < 1 or st.get("col", 0) < 1:
+                                witness_errors.append(f"invalid witness step span: {st}")
+                if witness_errors:
+                    ok = False
+
             if c["kind"] == "positive":
-                if nfind >= 1:
+                if nfind >= 1 and not witness_errors:
                     tp += 1
                 else:
                     fn += 1
@@ -125,6 +162,7 @@ def main() -> int:
                 "coverage": cov,
                 "findings": nfind,
                 "reasons": reasons,
+                "witness_errors": witness_errors,
                 "pass": ok,
             }
             rows.append(row)

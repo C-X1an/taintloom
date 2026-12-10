@@ -5,7 +5,7 @@ Reports ALL seeds, ALL raw samples, host metadata, and pass/fail against targets
 Never cherry-picks or discards slow runs.
 """
 from __future__ import annotations
-import argparse, hashlib, json, os, platform, random, resource, shutil, statistics, subprocess, tempfile, time
+import argparse, hashlib, json, os, platform, random, shutil, statistics, subprocess, tempfile, time
 from pathlib import Path
 
 B02_SEEDS = [2026120801, 2026120802, 2026120803, 2026120804, 2026120805]
@@ -31,31 +31,58 @@ def bootstrap_median_ci(values: list[float], seed: int = 20261208, iters: int = 
     return (percentile(meds, 2.5), percentile(meds, 97.5))
 
 
-def host_info(binary: str) -> dict:
+def _git_out(args: list[str]) -> str:
+    try:
+        p = subprocess.run(["git", *args], capture_output=True, text=True, timeout=10)
+        return p.stdout.strip() if p.returncode == 0 else "unknown"
+    except OSError:
+        return "unknown"
+
+
+def _cpu_model() -> str:
+    try:
+        for line in Path("/proc/cpuinfo").read_text(errors="replace").splitlines():
+            if line.lower().startswith("model name"):
+                return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    return platform.processor() or "unknown"
+
+
+def _fs_type(path: str) -> str:
+    try:
+        p = subprocess.run(["df", "-T", path], capture_output=True, text=True, timeout=5)
+        lines = p.stdout.strip().splitlines()
+        if len(lines) >= 2:
+            parts = lines[-1].split()
+            if len(parts) >= 2:
+                return parts[1]
+    except OSError:
+        pass
+    return "unknown"
+
+
+def host_info(binary: str, out_dir: Path) -> dict:
     go_ver = subprocess.run(["go", "version"], capture_output=True, text=True).stdout.strip()
     bin_sha = hashlib.sha256(Path(binary).read_bytes()).hexdigest()
+    dirty = bool(_git_out(["status", "--porcelain"]))
     return {
         "platform": platform.platform(),
+        "kernel_release": platform.release(),
         "machine": platform.machine(),
+        "cpu_model": _cpu_model(),
         "cpu_count": os.cpu_count(),
         "gomaxprocs": os.environ.get("GOMAXPROCS", "unset"),
         "go_version": go_ver,
         "binary_sha256": bin_sha,
+        "source_git_commit": _git_out(["rev-parse", "HEAD"]),
+        "source_git_dirty": dirty,
+        "tmpdir_fs_type": _fs_type(os.environ.get("TMPDIR", "/tmp")),
+        "outdir_fs_type": _fs_type(str(out_dir)),
+        "warmup_policy": "B02: 1 unrecorded warmup run on small 1k-node graph; B03: 1 unrecorded base-populate run per paired sample before randomized cold/warm measurement",
+        "repetition_policy": "5 fixed seeds x 10 runs per seed = 50 samples per benchmark; all samples retained with zero outlier removal",
         "note": "Observed on local developer WSL2/Linux host; disclose host vs declared 2vCPU/4GB reference target.",
     }
-
-
-def run_with_rss(cmd: list[str], env: dict | None = None, timeout: int = 120) -> tuple[int, float, int, str, str]:
-    """Run cmd in subprocess and return (exit_code, wall_sec, max_rss_bytes, stdout, stderr)."""
-    # Use Python subprocess + wait4 so each child's exact ru_maxrss is measured individually!
-    start = time.perf_counter()
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
-    stdout_b, stderr_b = proc.communicate(timeout=timeout)
-    wall = time.perf_counter() - start
-    # Note: on Linux, resource.getrusage(RUSAGE_CHILDREN).ru_maxrss is in KiB (cumulative max across children).
-    # For per-process exact peak RSS, wrap via /usr/bin/time if available or read RUSAGE_CHILDREN after single run.
-    rss_kb = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
-    return proc.returncode, wall, rss_kb * 1024, stdout_b.decode(errors="replace"), stderr_b.decode(errors="replace")
 
 
 def generate_ir_graph(path: Path, seed: int, n_nodes: int = 100000, n_edges: int = 200000) -> None:
@@ -335,10 +362,17 @@ def run_b03_incremental(binary: str, out_dir: Path, runs_per_seed: int, n_leaves
     med_ratio = statistics.median(ratios)
     ci_lo, ci_hi = bootstrap_median_ci(ratios)
     all_equal = all(s["semantic_equal"] for s in samples)
+    body_ratios = [s["ratio"] for s in samples if s["edit_kind"] == "body_constant_edit"]
+    sem_ratios = [s["ratio"] for s in samples if s["edit_kind"] == "semantic_flow_change"]
     return {
         "benchmark": "B03_PERF_002_AC_020",
         "n_leaves": n_leaves,
         "edit_fraction": 0.10,
+        "edit_scope_note": (
+            "Measures 10% leaf-function body edits (25 body-constant early-cutoff + 25 semantic flow-removing "
+            "caller-invalidation edits). Structural/signature/file-add/delete/rename/call-edge-delete fallback "
+            "equality is verified separately in internal/incremental/incremental_test.go (AC-013)."
+        ),
         "seeds": B03_SEEDS,
         "runs_per_seed": runs_per_seed,
         "total_paired_samples": len(samples),
@@ -348,6 +382,16 @@ def run_b03_incremental(binary: str, out_dir: Path, runs_per_seed: int, n_leaves
         "median_ratio": round(med_ratio, 4),
         "p95_ratio": round(percentile(ratios, 95), 4),
         "bootstrap_95ci_median_ratio": [round(ci_lo, 4), round(ci_hi, 4)],
+        "by_edit_kind": {
+            "body_constant_edit": {
+                "samples": len(body_ratios),
+                "median_ratio": round(statistics.median(body_ratios), 4) if body_ratios else 0.0,
+            },
+            "semantic_flow_change": {
+                "samples": len(sem_ratios),
+                "median_ratio": round(statistics.median(sem_ratios), 4) if sem_ratios else 0.0,
+            },
+        },
         "target_median_ratio": 0.5,
         "target_met": all_equal and med_ratio <= 0.5,
         "raw_file": str(raw_path),
@@ -360,14 +404,14 @@ def main() -> int:
     ap.add_argument("--out-dir", default="benchmarks/raw")
     ap.add_argument("--b02-runs", type=int, default=10)
     ap.add_argument("--b03-runs", type=int, default=10)
-    ap.add_argument("--b03-leaves", type=int, default=120)
+    ap.add_argument("--b03-leaves", type=int, default=200)
     ap.add_argument("--skip-b02", action="store_true")
     ap.add_argument("--skip-b03", action="store_true")
     args = ap.parse_args()
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    summary = {"host": host_info(args.binary)}
+    summary = {"host": host_info(args.binary, out_dir)}
     if not args.skip_b02:
         summary["B02"] = run_b02_cold_ir(args.binary, out_dir, args.b02_runs, 100000, 200000)
     if not args.skip_b03:

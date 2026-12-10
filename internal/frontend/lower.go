@@ -8,11 +8,13 @@ import (
 	"go/types"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/C-X1an/taintloom/internal/policy"
 	"golang.org/x/tools/go/callgraph"
 	"golang.org/x/tools/go/callgraph/rta"
+	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/ssa"
 	"golang.org/x/tools/go/ssa/ssautil"
 )
@@ -82,31 +84,69 @@ func Lower(loaded *LoadedPackages) (*LoweredProgram, error) {
 		return pkgPath == modPath || strings.HasPrefix(pkgPath, modPath+"/")
 	}
 
-	// Check package imports for unsupported packages (reflect, unsafe) and count module packages.
+	// Check package imports for unsupported packages (reflect, unsafe) using real
+	// source file spans from AST syntax (NEW-14) and count module packages.
 	modPkgCount := 0
 	for _, sp := range ssaPkgs {
 		if sp == nil || sp.Pkg == nil || !isModPkg(sp.Pkg.Path()) {
 			continue
 		}
 		modPkgCount++
-		for _, imp := range sp.Pkg.Imports() {
-			switch imp.Path() {
-			case "unsafe":
-				lp.Diagnostics = append(lp.Diagnostics, Diagnostic{
-					Code:    "unsupported:unsafe",
-					Message: "package imports unsafe; memory/pointer reinterpretation is outside supported v1 subset",
-					File:    sp.Pkg.Path(),
-				})
-			case "reflect":
-				lp.Diagnostics = append(lp.Diagnostics, Diagnostic{
-					Code:    "unsupported:reflection",
-					Message: "package imports reflect; dynamic reflection is outside supported v1 subset",
-					File:    sp.Pkg.Path(),
-				})
-			}
-		}
 	}
 	lp.PackageCount = modPkgCount
+
+	seenImportPkgs := map[string]bool{}
+	packages.Visit(loaded.Packages, func(p *packages.Package) bool {
+		if p == nil || !isModPkg(p.PkgPath) || seenImportPkgs[p.PkgPath] {
+			return true
+		}
+		seenImportPkgs[p.PkgPath] = true
+		for _, af := range p.Syntax {
+			if af == nil {
+				continue
+			}
+			for _, imp := range af.Imports {
+				if imp == nil || imp.Path == nil {
+					continue
+				}
+				impPath, err := strconv.Unquote(imp.Path.Value)
+				if err != nil {
+					impPath = strings.Trim(imp.Path.Value, "\"`")
+				}
+				if impPath != "unsafe" && impPath != "reflect" {
+					continue
+				}
+				pos := p.Fset.Position(imp.Pos())
+				file := pos.Filename
+				if loaded.Snapshot != nil && loaded.Snapshot.SnapDir != "" {
+					if rel, rerr := filepath.Rel(loaded.Snapshot.SnapDir, file); rerr == nil && !strings.HasPrefix(rel, "..") {
+						file = filepath.ToSlash(rel)
+					} else {
+						file = filepath.ToSlash(file)
+					}
+				}
+				switch impPath {
+				case "unsafe":
+					lp.Diagnostics = append(lp.Diagnostics, Diagnostic{
+						Code:    "unsupported:unsafe",
+						Message: "package imports unsafe; memory/pointer reinterpretation is outside supported v1 subset",
+						File:    file,
+						Line:    pos.Line,
+						Col:     pos.Column,
+					})
+				case "reflect":
+					lp.Diagnostics = append(lp.Diagnostics, Diagnostic{
+						Code:    "unsupported:reflection",
+						Message: "package imports reflect; dynamic reflection is outside supported v1 subset",
+						File:    file,
+						Line:    pos.Line,
+						Col:     pos.Column,
+					})
+				}
+			}
+		}
+		return true
+	}, nil)
 
 	// Collect ALL in-module functions via ssautil.AllFunctions(prog): package funcs,
 	// methods, init, closures, instantiated generic functions/methods, and synthetic
@@ -425,6 +465,17 @@ func (lp *LoweredProgram) recordCallCallees(call ssa.CallInstruction, callees ma
 }
 
 func (lp *LoweredProgram) checkSpecialCallee(fu *FuncUnit, cc *ssa.CallCommon, span Span) {
+	if bi, ok := cc.Value.(*ssa.Builtin); ok && bi.Name() == "recover" {
+		fu.Diagnostics = append(fu.Diagnostics, Diagnostic{
+			Code:     "unsupported:recover",
+			Message:  "builtin recover() panic-value transfer is outside supported v1 subset",
+			Function: fu.ID,
+			File:     span.File,
+			Line:     span.Line,
+			Col:      span.Col,
+		})
+		return
+	}
 	if sc := cc.StaticCallee(); sc != nil && sc.Pkg != nil && sc.Pkg.Pkg != nil {
 		// Synthetic package init calling imported stdlib package init (e.g. reflect.init)
 		// has no user call site and is already covered by package import diagnostics.

@@ -27,4 +27,4 @@ Included in `make demo-source` + `make mutation`:
 - Cold (`--no-cache`) vs warm (`--cache-dir`) leaf edit equality and summary reuse inspection (`taintloom cache inspect`).
 - Cache object byte corruption -> automatic quarantine and exact cold recomputation.
 - Tight work budget (`--max-work 5`) -> exit `3` (`INCOMPLETE`, `work_budget`).
-- Targeted 9-mutant negative control (`make mutation`) proving baseline PASS -> expected defect FAIL -> exact SHA-256 restore -> PASS.
+- Targeted 13-mutant negative control (`make mutation`) proving baseline PASS -> expected defect FAIL -> exact SHA-256 restore -> PASS (`M01`–`M05` kernel + `M06`–`M13` incremental/early-cutoff/fastload/policy/URI/cache-symlink security).
