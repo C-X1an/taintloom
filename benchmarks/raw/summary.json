@@ -1,11 +1,19 @@
 {
   "host": {
     "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.43",
+    "kernel_release": "6.18.58.1-microsoft-standard-WSL2",
     "machine": "x86_64",
+    "cpu_model": "13th Gen Intel(R) Core(TM) i9-13900H",
     "cpu_count": 20,
     "gomaxprocs": "2",
     "go_version": "go version go1.27.4 linux/amd64",
-    "binary_sha256": "0de894f9d0b985f195a5b57b812be33e4e0a3c1761f2417e5741a14ce9efa6b3",
+    "binary_sha256": "90b0e57ca620deb7861c92de5f082ac786baa8f48667d80951f4eabd064a7f76",
+    "source_git_commit": "b7589ab5d35ba72aa336196e0acb8c101214c1b7",
+    "source_git_dirty": false,
+    "tmpdir_fs_type": "ext4",
+    "outdir_fs_type": "9p",
+    "warmup_policy": "B02: 1 unrecorded warmup run on small 1k-node graph; B03: 1 unrecorded base-populate run per paired sample before randomized cold/warm measurement",
+    "repetition_policy": "5 fixed seeds x 10 runs per seed = 50 samples per benchmark; all samples retained with zero outlier removal",
     "note": "Observed on local developer WSL2/Linux host; disclose host vs declared 2vCPU/4GB reference target."
   },
   "B02": {
@@ -21,12 +29,12 @@
     ],
     "runs_per_seed": 10,
     "total_samples": 50,
-    "p50_sec": 0.6268,
-    "p95_sec": 0.7255,
-    "p99_sec": 0.7892,
-    "max_sec": 0.8321,
-    "peak_rss_bytes": 201961472,
-    "peak_rss_mib": 192.61,
+    "p50_sec": 0.5775,
+    "p95_sec": 0.6762,
+    "p99_sec": 0.6886,
+    "max_sec": 0.6941,
+    "peak_rss_bytes": 197537792,
+    "peak_rss_mib": 188.39,
     "target_p95_sec": 10.0,
     "target_peak_rss_bytes": 1000000000,
     "target_met": true,
@@ -36,6 +44,7 @@
     "benchmark": "B03_PERF_002_AC_020",
     "n_leaves": 200,
     "edit_fraction": 0.1,
+    "edit_scope_note": "Measures 10% leaf-function body edits (25 body-constant early-cutoff + 25 semantic flow-removing caller-invalidation edits). Structural/signature/file-add/delete/rename/call-edge-delete fallback equality is verified separately in internal/incremental/incremental_test.go (AC-013).",
     "seeds": [
       2026120901,
       2026120902,
@@ -46,14 +55,24 @@
     "runs_per_seed": 10,
     "total_paired_samples": 50,
     "all_semantic_equal": true,
-    "median_cold_sec": 0.4537,
-    "median_warm_sec": 0.2103,
-    "median_ratio": 0.4625,
-    "p95_ratio": 0.5532,
+    "median_cold_sec": 0.3224,
+    "median_warm_sec": 0.1096,
+    "median_ratio": 0.3525,
+    "p95_ratio": 0.5196,
     "bootstrap_95ci_median_ratio": [
-      0.2104,
-      0.5078
+      0.3337,
+      0.375
     ],
+    "by_edit_kind": {
+      "body_constant_edit": {
+        "samples": 25,
+        "median_ratio": 0.302
+      },
+      "semantic_flow_change": {
+        "samples": 25,
+        "median_ratio": 0.3658
+      }
+    },
     "target_median_ratio": 0.5,
     "target_met": true,
     "raw_file": "benchmarks/raw/incremental.jsonl"
