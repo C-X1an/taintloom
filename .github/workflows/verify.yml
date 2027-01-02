@@ -52,5 +52,6 @@ jobs:
       - name: Install pinned govulncheck v1.10.0 and scan
         run: |
           mkdir -p .work/tools/bin .work/cache/go-mod .work/cache/go-build .work/tmp
+          GOTOOLCHAIN=local GOMODCACHE="$PWD/.work/cache/go-mod" GOPROXY=https://proxy.golang.org,direct GOSUMDB=sum.golang.org go mod download
           GOTOOLCHAIN=local GOMODCACHE="$PWD/.work/cache/go-mod" GOCACHE="$PWD/.work/cache/go-build" GOBIN="$PWD/.work/tools/bin" GOPROXY=https://proxy.golang.org,direct GOSUMDB=sum.golang.org go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
           PATH="$PWD/.work/tools/bin:$PATH" make security-online
