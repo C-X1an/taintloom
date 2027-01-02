@@ -1,17 +1,26 @@
 # Technical references
 
-These primary sources inform the design; they are not endorsements of TaintLoom. Accessed2026-12-08. Consult official updates before changing pinned dependencies.
+[All docs](README.md) · [Architecture](../ARCHITECTURE.md) · [Current dependencies](../DEPENDENCIES.md)
 
-| ID | Reference | Purpose |
-|---|---|---|
-| S11 | https://codeql.github.com/docs/writing-codeql-queries/about-data-flow-analysis/ | Dataflow abstractions and limits |
-| S12 | https://codeql.github.com/docs/codeql-language-guides/analyzing-data-flow-in-go/ | Existing Go analysis |
-| S13 | https://docs.semgrep.dev/writing-rules/data-flow/taint-mode/overview | Source/sink/sanitizer semantics |
-| S16 | https://github.com/awslabs/ar-go-tools | Existing Go analysis tooling |
-| S17 | https://pkg.go.dev/golang.org/x/tools/go/ssa | Planned typed SSA frontend |
-| S18 | https://pkg.go.dev/golang.org/x/tools/go/packages | Loader/build-tool trust boundary |
-| S19 | https://pkg.go.dev/golang.org/x/tools/go/callgraph/rta | Call-graph abstraction |
-| S20 | https://pkg.go.dev/golang.org/x/tools@v0.53.0 | Specific planned release, not a latest claim |
-| S21 | https://go.dev/dl/ | Release target and checksums |
-| S47 | https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/sarif-v2.1.0-os.html | Planned SARIF2.1.0 contract |
-| S48 | https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck | Required current vulnerability scan, not yet run |
+The project recorded these design references on 8 December 2026. The identifiers match the original research citations. Current build pins live in the [module file](../go.mod) and [toolchain file](../.go-version).
+
+## Data flow and Go analysis
+
+| ID | Reference | Topic |
+| --- | --- | --- |
+| S11 | [CodeQL data flow](https://codeql.github.com/docs/writing-codeql-queries/about-data-flow-analysis/) | Data flow abstractions and limits |
+| S12 | [CodeQL for Go](https://codeql.github.com/docs/codeql-language-guides/analyzing-data-flow-in-go/) | Go data flow |
+| S13 | [Semgrep taint analysis](https://docs.semgrep.dev/writing-rules/data-flow/taint-mode/overview) | Sources, sinks and sanitizers |
+| S16 | [Go analysis tools](https://github.com/awslabs/ar-go-tools) | Related work |
+| S17 | [Go SSA](https://pkg.go.dev/golang.org/x/tools/go/ssa) | Typed program representation |
+| S18 | [Go packages](https://pkg.go.dev/golang.org/x/tools/go/packages) | Loader and build tool boundaries |
+| S19 | [Rapid type analysis](https://pkg.go.dev/golang.org/x/tools/go/callgraph/rta) | Call graph construction |
+
+## Toolchain and reporting
+
+| ID | Reference | Topic |
+| --- | --- | --- |
+| S20 | [x/tools v0.53.0](https://pkg.go.dev/golang.org/x/tools@v0.53.0) | Version used in the [dated report](../VERIFICATION_REPORT.md) |
+| S21 | [Go downloads](https://go.dev/dl/) | Releases and checksums |
+| S47 | [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/sarif-v2.1.0-os.html) | Static analysis report format |
+| S48 | [govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck) | Go vulnerability scanning |

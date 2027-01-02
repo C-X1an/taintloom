@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 288" width="1200" height="288" role="img" aria-labelledby="title desc">
+  <title id="title">TaintLoom</title>
+  <desc id="desc">Information flow for Go. Mint and amber paths weave together through a graph of connected nodes.</desc>
+  <defs>
+    <linearGradient id="ink" x2="1" y2=".35">
+      <stop stop-color="#0b1726"/>
+      <stop offset="1" stop-color="#101d30"/>
+    </linearGradient>
+    <radialGradient id="light">
+      <stop stop-color="#11616b" stop-opacity=".46"/>
+      <stop offset="1" stop-color="#12334b" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="mint">
+      <stop stop-color="#59dae7" stop-opacity="0"/>
+      <stop offset=".24" stop-color="#50e9d0"/>
+      <stop offset=".6" stop-color="#9cf8d2"/>
+      <stop offset="1" stop-color="#37dee9"/>
+    </linearGradient>
+    <linearGradient id="amber">
+      <stop stop-color="#fc926a" stop-opacity="0"/>
+      <stop offset=".3" stop-color="#ff9a77"/>
+      <stop offset=".72" stop-color="#ffd19b"/>
+      <stop offset="1" stop-color="#fa906b"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <circle cx="16" cy="16" r="1.35" fill="#9ecbd7" opacity=".28"/>
+    </pattern>
+    <clipPath id="frame"><rect width="1200" height="288" rx="22"/></clipPath>
+    <path id="o" fill-rule="evenodd" d="M0 46C0 28 12 16 30 16S60 28 60 46 48 76 30 76 0 64 0 46ZM16 46C16 56 21 62 30 62S44 56 44 46 39 30 30 30 16 36 16 46Z"/>
+    <g id="node">
+      <circle r="25" fill="currentColor" opacity=".1"/>
+      <circle r="15" fill="#0c2333" stroke="currentColor" stroke-width="2"/>
+      <circle r="7" fill="currentColor"/>
+    </g>
+    <path id="cross" d="M-5 0H5M0-5V5" stroke="#c0deeb" opacity=".62" stroke-width="1.5"/>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="288" fill="url(#ink)"/>
+    <ellipse cx="915" cy="94" rx="480" ry="296" fill="url(#light)"/>
+    <rect x="592" width="608" height="288" fill="url(#grid)"/>
+    <use href="#cross" x="752" y="48"/>
+    <use href="#cross" x="752" y="240"/>
+    <use href="#cross" x="1008" y="48"/>
+    <use href="#cross" x="1040" y="240"/>
+
+    <!-- Two bundles of threads follow independent paths through the same graph. -->
+    <g fill="none" stroke-width="1.45">
+      <g stroke="url(#mint)">
+        <path opacity="0.24" d="M590 2C610 2 612 52 656 52C870 52 861 236 895 236S920 52 1134 52Q1190 52 1240 2"/>
+        <path opacity="0.30" d="M590 9C610 9 612 54 656 54C861 54 852 234 895 234S929 54 1134 54Q1190 54 1240 9"/>
+        <path opacity="0.36" d="M590 16C610 16 612 56 656 56C852 56 843 232 895 232S938 56 1134 56Q1190 56 1240 16"/>
+        <path opacity="0.43" d="M590 23C610 23 612 58 656 58C843 58 834 230 895 230S947 58 1134 58Q1190 58 1240 23"/>
+        <path opacity="0.49" d="M590 30C610 30 612 60 656 60C834 60 825 228 895 228S956 60 1134 60Q1190 60 1240 30"/>
+        <path opacity="0.55" d="M590 37C610 37 612 62 656 62C825 62 816 226 895 226S965 62 1134 62Q1190 62 1240 37"/>
+        <path opacity="0.61" d="M590 44C610 44 612 64 656 64C816 64 807 224 895 224S974 64 1134 64Q1190 64 1240 44"/>
+        <path opacity="0.67" d="M590 51C610 51 612 66 656 66C807 66 798 222 895 222S983 66 1134 66Q1190 66 1240 51"/>
+        <path opacity="0.74" d="M590 58C610 58 612 68 656 68C798 68 789 220 895 220S992 68 1134 68Q1190 68 1240 58"/>
+        <path opacity="0.80" d="M590 65C610 65 612 70 656 70C789 70 780 218 895 218S1001 70 1134 70Q1190 70 1240 65"/>
+        <path opacity="0.80" d="M590 79C610 79 612 74 656 74C771 74 762 214 895 214S1019 74 1134 74Q1190 74 1240 79"/>
+        <path opacity="0.74" d="M590 86C610 86 612 76 656 76C762 76 753 212 895 212S1028 76 1134 76Q1190 76 1240 86"/>
+        <path opacity="0.67" d="M590 93C610 93 612 78 656 78C753 78 744 210 895 210S1037 78 1134 78Q1190 78 1240 93"/>
+        <path opacity="0.61" d="M590 100C610 100 612 80 656 80C744 80 735 208 895 208S1046 80 1134 80Q1190 80 1240 100"/>
+        <path opacity="0.55" d="M590 107C610 107 612 82 656 82C735 82 726 206 895 206S1055 82 1134 82Q1190 82 1240 107"/>
+        <path opacity="0.49" d="M590 114C610 114 612 84 656 84C726 84 717 204 895 204S1064 84 1134 84Q1190 84 1240 114"/>
+        <path opacity="0.43" d="M590 121C610 121 612 86 656 86C717 86 708 202 895 202S1073 86 1134 86Q1190 86 1240 121"/>
+        <path opacity="0.36" d="M590 128C610 128 612 88 656 88C708 88 699 200 895 200S1082 88 1134 88Q1190 88 1240 128"/>
+        <path opacity="0.30" d="M590 135C610 135 612 90 656 90C699 90 690 198 895 198S1091 90 1134 90Q1190 90 1240 135"/>
+        <path opacity="0.24" d="M590 142C610 142 612 92 656 92C690 92 681 196 895 196S1100 92 1134 92Q1190 92 1240 142"/>
+      </g>
+      <g stroke="url(#amber)">
+        <path opacity="0.24" d="M590 286C610 286 612 236 656 236C870 236 861 52 895 52S920 236 1134 236Q1190 236 1240 286"/>
+        <path opacity="0.30" d="M590 279C610 279 612 234 656 234C861 234 852 54 895 54S929 234 1134 234Q1190 234 1240 279"/>
+        <path opacity="0.36" d="M590 272C610 272 612 232 656 232C852 232 843 56 895 56S938 232 1134 232Q1190 232 1240 272"/>
+        <path opacity="0.43" d="M590 265C610 265 612 230 656 230C843 230 834 58 895 58S947 230 1134 230Q1190 230 1240 265"/>
+        <path opacity="0.49" d="M590 258C610 258 612 228 656 228C834 228 825 60 895 60S956 228 1134 228Q1190 228 1240 258"/>
+        <path opacity="0.55" d="M590 251C610 251 612 226 656 226C825 226 816 62 895 62S965 226 1134 226Q1190 226 1240 251"/>
+        <path opacity="0.61" d="M590 244C610 244 612 224 656 224C816 224 807 64 895 64S974 224 1134 224Q1190 224 1240 244"/>
+        <path opacity="0.67" d="M590 237C610 237 612 222 656 222C807 222 798 66 895 66S983 222 1134 222Q1190 222 1240 237"/>
+        <path opacity="0.74" d="M590 230C610 230 612 220 656 220C798 220 789 68 895 68S992 220 1134 220Q1190 220 1240 230"/>
+        <path opacity="0.80" d="M590 223C610 223 612 218 656 218C789 218 780 70 895 70S1001 218 1134 218Q1190 218 1240 223"/>
+        <path opacity="0.80" d="M590 209C610 209 612 214 656 214C771 214 762 74 895 74S1019 214 1134 214Q1190 214 1240 209"/>
+        <path opacity="0.74" d="M590 202C610 202 612 212 656 212C762 212 753 76 895 76S1028 212 1134 212Q1190 212 1240 202"/>
+        <path opacity="0.67" d="M590 195C610 195 612 210 656 210C753 210 744 78 895 78S1037 210 1134 210Q1190 210 1240 195"/>
+        <path opacity="0.61" d="M590 188C610 188 612 208 656 208C744 208 735 80 895 80S1046 208 1134 208Q1190 208 1240 188"/>
+        <path opacity="0.55" d="M590 181C610 181 612 206 656 206C735 206 726 82 895 82S1055 206 1134 206Q1190 206 1240 181"/>
+        <path opacity="0.49" d="M590 174C610 174 612 204 656 204C726 204 717 84 895 84S1064 204 1134 204Q1190 204 1240 174"/>
+        <path opacity="0.43" d="M590 167C610 167 612 202 656 202C717 202 708 86 895 86S1073 202 1134 202Q1190 202 1240 167"/>
+        <path opacity="0.36" d="M590 160C610 160 612 200 656 200C708 200 699 88 895 88S1082 200 1134 200Q1190 200 1240 160"/>
+        <path opacity="0.30" d="M590 153C610 153 612 198 656 198C699 198 690 90 895 90S1091 198 1134 198Q1190 198 1240 153"/>
+        <path opacity="0.24" d="M590 146C610 146 612 196 656 196C690 196 681 92 895 92S1100 196 1134 196Q1190 196 1240 146"/>
+      </g>
+      <path d="M590 216H656C780 216 771 72 895 72S1010 216 1134 216H1240" stroke="url(#amber)" stroke-width="4"/>
+      <path d="M590 72H656C780 72 771 216 895 216S1010 72 1134 72H1240" stroke="url(#mint)" stroke-width="4"/>
+    </g>
+    <g color="#82f5dc">
+      <use href="#node" x="656" y="72"/>
+      <use href="#node" x="895" y="216"/>
+      <use href="#node" x="1134" y="72"/>
+    </g>
+    <g color="#ffc08c">
+      <use href="#node" x="656" y="216"/>
+      <use href="#node" x="895" y="72"/>
+      <use href="#node" x="1134" y="216"/>
+    </g>
+
+    <!-- Wordmark -->
+    <g transform="translate(64 83) scale(.94)" fill="#f5fbff">
+      <path d="M0 0H64V15H41V75H23V15H0Z"/>
+      <path transform="translate(53)" fill-rule="evenodd" d="M0 46C0 27 12 16 27 16Q39 16 45 25V17H61V75H45V67Q39 76 27 76C12 76 0 65 0 46ZM16 46Q16 62 31 62C40 62 45 55 45 46S40 30 31 30Q16 30 16 46Z"/>
+      <circle cx="134" cy="1" r="9.5"/>
+      <path d="M126 17H142V75H126ZM154 17H170V25Q176 16 188 16Q209 16 209 40V75H193V43Q193 30 182 30Q170 30 170 44V75H154ZM215 17H225V1H241V17H256V30H241V54Q241 62 249 62H256V75H245Q225 75 225 56V30H215Z"/>
+      <g fill="#85f4d6">
+        <path d="M268 0H285V60H317V75H268Z"/>
+        <use href="#o" x="319"/>
+        <use href="#o" x="384"/>
+        <path d="M453 17H469V25Q475 16 486 16Q499 16 504 27Q511 16 523 16Q544 16 544 39V75H528V43Q528 30 518 30Q506 30 506 44V75H490V43Q490 30 480 30Q469 30 469 44V75H453Z"/>
+      </g>
+    </g>
+    <text x="67" y="208" fill="#c5d7e7" font-family="system-ui, sans-serif" font-size="31" letter-spacing="1">Information flow for Go</text>
+    <rect x=".8" y=".8" width="1198.4" height="286.4" rx="21" fill="none" stroke="#78acbe" stroke-opacity=".25" stroke-width="1.6"/>
+  </g>
+</svg>

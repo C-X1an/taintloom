@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="440" height="260" viewBox="0 0 440 260" role="img" aria-labelledby="title desc">
+  <title id="title">Two flows through ValidateCommand</title>
+  <desc id="desc">The command label stops. The secret label reaches telemetry.</desc>
+  <rect x="1" y="1" width="438" height="258" rx="16" fill="#101b2b" stroke="#304255"/>
+  <rect x="24" y="88" width="392" height="54" rx="10" fill="#1b2c40" stroke="#43607a"/>
+  <g text-anchor="middle" font-family="system-ui, sans-serif" font-size="19" font-weight="600" fill="#ecf5ff">
+    <text x="114" y="40">req.Command</text>
+    <text x="326" y="40">req.Token</text>
+    <text x="220" y="122">ValidateCommand</text>
+    <text x="114" y="207" fill="#a6b5c6">ExecCommand</text>
+    <text x="326" y="207">ExportTelemetry</text>
+    <text x="114" y="234" fill="#ffba88">Flow stopped</text>
+    <text x="326" y="234" fill="#83f5d7">Finding reported</text>
+  </g>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="4">
+    <path d="M114 57V86M106 107l16 16m0-16-16 16" stroke="#ffba88"/>
+    <path d="M326 57V178m-8-8 8 8 8-8" stroke="#83f5d7"/>
+  </g>
+</svg>

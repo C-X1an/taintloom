@@ -1,136 +1,71 @@
 # Architecture
 
-This document specifies the full v1 target. `internal/flow` and `analyze-ir` implement only the graph kernel at handoff. The source loader, summaries, cache and report adapters are separate planned modules; do not infer they exist from diagrams.
+[All docs](docs/README.md) · [CLI reference](API_SPEC.md) · [Decisions](DECISIONS.md) · [Threat model](THREAT_MODEL.md)
 
-## Context and runtime
+TaintLoom runs two analyses behind one [local CLI](cmd/taintloom). The graph command follows labelled edges supplied by the caller. The source command builds a typed representation of a Go module and summarizes the effects of its functions. Each reports findings and coverage separately.
 
-```mermaid
-flowchart LR
-  Dev[Developer or read-only agent] --> CLI[TaintLoom CLI]
-  Src[Untrusted source snapshot] --> Loader[Bounded Go loader]
-  Policy[Operator-owned models] --> CLI
-  CLI --> Loader
-  Loader --> SSA[Typed SSA and callgraph]
-  SSA --> Sum[Function summaries and SCC worklist]
-  Sum --> Solver[Finite labelled-flow solver]
-  Solver --> Findings[Findings plus coverage diagnostics]
-  Findings --> Reports[JSON SARIF static HTML]
-  Cache[(Disposable local cache)] <--> Sum
-  Reports --> Dev
-```
-
-A single owning CLI process coordinates a bounded loader subprocess and pure analysis modules. No network service or database is required. Input source and cache bytes are untrusted; policy is operator-authorized but still validated. Environment is snapshotted for analysis identity. The loader invokes the installed trusted Go tool, not repository-supplied executables; this remains a meaningful subprocess boundary (S18).
-
-Module boundaries: `internal/flow` finite graph engine, `internal/frontend` snapshot/typecheck/SSA, `internal/summary` call/heap abstractions, `internal/incremental` dependency invalidation/cache, `internal/policy` symbol models, `internal/report` JSON/SARIF/HTML, `cmd/taintloom` CLI. Modules expose typed Go values and error/coverage results, not shell-command strings. Kernel imports standard library only. Frontend pins x/tools v0.53.0 once fetched/verified.
-
-## Abstract semantics
-
-The kernel input is an explicit directed possible-value-flow graph. Abstract facts are pairs `(source_node, category)` at a node. Transfer preserves a fact except a sanitizer listing exactly that category. Sink acceptance is category-specific (empty accepts means all). Sources introduce facts independently. Unsupported nodes preserve possible propagation and also make coverage incomplete. Join is set union; the graph is finite and work is explicitly bounded.
-
-For deterministic witnesses, enumerate origins in lexicographic source/category order; run breadth-first search with sorted unique adjacency; record the first predecessor once. The result is a shortest abstract path with deterministic tie breaking. Stable finding key is `(source, category, sink)`. A witness is not evidence that branch conditions can be jointly satisfied.
-
-Frontend semantic IR is not a naive interprocedural supergraph: connecting every return to every caller would manufacture cross-call paths. A summary relates symbolic input/receiver/heap origins to returns, modified heap fields and sink effects. Instantiate at each call site; apply source facts separately. Context-insensitive summaries are conservative but still preserve parameter-to-result relation. Recursion uses a callgraph SCC worklist until summaries stop growing. Queue only dependents whose summary changed. For direct calls the callee is exact; use RTA for bounded interface/indirect candidates where justified; unknown targets create incompleteness.
-
-Heap abstraction: allocation-site objects, field paths of depth <=2, then wildcard. Weak updates (union) unless unique local ownership is proved; v1 does not perform strong updates. Maps and slices aggregate unknown indices. Unknown alias relation must widen, not drop an edge. This increases false positives; paired corpus tests quantify them. Concurrent channels, reflection and unsafe/cgo are excluded unless explicitly modelled; emit diagnostics. No hidden widening to a falsely empty set.
-
-## Incremental identity and invalidation
-
-Cache identity is SHA256 of canonical descriptor containing schema, analyzer version, Go toolchain, x/tools version, GOOS/GOARCH, build tags, module/dependency digests, model/policy bytes and normalized source snapshot. Function identity includes package path, receiver and signature; edits have separate body hashes. Persist old and new call/reference dependencies.
-
-On an edit, compute changed/deleted/added functions; take reverse reachability over the union of OLD and NEW dependency edges, plus their SCCs. Recompute affected summaries from bottom rather than retaining monotone facts from the previous program (deletion is nonmonotone). Changes to policy/environment/dynamic-call target universe/global initializers conservatively invalidate the entire module. If dependency completeness is uncertain, fall back to cold analysis. Cold/warm equality compares semantic findings, witness identifiers and coverage; only performance/cache metadata is excluded.
-
-Cache object publication: write bounded temp file in owned directory; flush file; rename to content digest; synchronize parent directory on supported Linux filesystem. Index is a reconstructible hint, not semantic authority. Checksums and descriptor equality are mandatory on every read. A concurrent writer lock prevents conflicting index publication; readers use immutable objects. Stale lock cannot justify reusing unchecked data. Cache deletion never deletes source.
-
-```mermaid
-sequenceDiagram
-  participant U as CLI caller
-  participant L as Snapshot and loader
-  participant I as Invalidation
-  participant S as Summary solver
-  participant C as Cache
-  U->>L: source root + trusted policy
-  L->>L: bounds, environment, paths, typecheck
-  L->>I: snapshot and old/new dependencies
-  I->>C: validate cached descriptor/digest
-  C-->>I: valid objects or cache miss
-  I->>S: affected SCCs or cold fallback
-  S->>S: finite fixed point with budgets
-  S-->>U: findings AND coverage
-  S->>C: atomic checked publication (optional)
-```
-
-## Trust boundary and dataflow
+## Two paths to a report
 
 ```mermaid
 flowchart TB
- subgraph Untrusted
-   U1[Repository text and dependency text]
-   U2[Cached bytes]
- end
- subgraph Operator
-   O1[Approved Go toolchain]
-   O2[Policy/model file]
- end
- subgraph Restricted_analysis
-   V[Bounded snapshot + validated loader environment]
-   A[SSA / summaries / finite solver]
-   R[Escaped result serialization]
- end
- U1 --> V
- O1 --> V
- O2 --> A
- U2 --> Check[Hash and schema check]
- Check --> A
- V --> A --> R
- R --> Out[Local report; reviewed synthetic export only]
+    Graph["JSON graph"] --> Solve["Labelled graph solver"]
+    Solve --> IR["JSON with shortest paths"]
+    Go["Go module"] --> Load["Offline loader and typed SSA"]
+    Load --> Sum["Function summaries"]
+    Policy["Symbol policy"] --> Sum
+    Sum --> Reports["JSON, SARIF or HTML"]
 ```
 
-No source-defined configuration, repository instructions or comments grant execution authority. Clear GOPACKAGESDRIVER, GOFLAGS and user-controlled tool overrides; set GOTOOLCHAIN=local, CGO_ENABLED=0, GOPROXY=off and owned caches. An offline pre-resolved dependency set is a prerequisite. Validate `replace` directives and all file paths against the approved snapshot. Environment variables alone are NOT a network sandbox; Linux release must deny network at OS boundary and verify canaries. A loader that cannot be constrained must refuse untrusted source analysis and offer trusted-fixture-only mode with accurate status.
+| Start with | Command | Follow the implementation |
+| --- | --- | --- |
+| [Explicit graph](examples/flow.json) | `analyze-ir` | [Decoder](internal/flow/graph.go) → [Solver](internal/flow/solve.go) → [Output cap](internal/flow/cap.go) |
+| [Go module](examples/agent_tool) | `analyze` | [Frontend](internal/frontend) → [Summaries](internal/summary) → [Reports](internal/report) |
 
-## Scheduling, errors and lifecycle
+## Graph semantics
 
-One top-level run; max two frontend workers; no nested unbounded goroutine fanout. Deterministic sorted work queues. Context cancellation checked at entry and every kernel work unit. Deadline, memory/input/output/cache limits are in metadata. No retries for malformed input. Cache failure falls back to computation if resource budget permits; typecheck or source snapshot failure cannot be hidden behind old cache.
+Each fact pairs a source node with a category. Sources introduce facts, edges carry them and joins take their union. A sanitizer removes only the categories it lists. A sink selects categories to observe. An unknown node keeps possible flows alive and makes coverage incomplete.
 
-State ownership: snapshot and IR immutable for a run; summary maps owned by solver; cache lock owned by process; reports constructed from immutable final result. Startup validates config/schema/toolchain; shutdown cancels loader, waits/reaps it, deletes only owned temp files, and does not publish partial cache as valid.
+The solver visits source and category pairs in lexical order. For each origin, breadth-first search follows sorted, unique neighbors and records the first predecessor. The resulting witness is a shortest path with deterministic tie breaking. The finding key is the source, category and sink.
 
-```mermaid
-stateDiagram-v2
-  [*] --> Validating
-  Validating --> Rejected: invalid contract
-  Validating --> Loading: source mode
-  Validating --> Solving: IR mode
-  Loading --> Solving: supported snapshot
-  Loading --> Incomplete: unsupported/load budget
-  Solving --> Complete: fixed point and complete model
-  Solving --> Incomplete: unknown/cancel/budget
-  Complete --> Reporting
-  Incomplete --> Reporting
-  Reporting --> [*]
-  Rejected --> [*]
-```
+Work and output limits bound the search and report size. The [independent oracle](EVALUATION.md#graph-oracle) checks reachability, witness structure and ordering on finite graphs.
 
-Deployment is local CLI with optional static Pages report, not a multi-tenant service:
-```mermaid
-flowchart LR
- Workstation[Linux developer workstation] --> CLI[Local binary]
- CLI --> Disk[Owned source snapshot/cache/report]
- CI[GitHub standard runner] --> Public[Public source/tests/original fixtures]
- Public --> Checks[Build + verification]
- Checks --> Static[Reviewed synthetic HTML artifact]
- Static -.optional explicit publish.-> Pages[Static GitHub Pages]
-```
+## Go source analysis
 
-## Component removal test
+### Load a snapshot
 
-| Component | Requirement | Simpler alternative | Decision / property lost if removed |
-|---|---|---|---|
-| x/tools SSA | FR-004/005 | AST string matching | Typed operands/calls required; losing SSA makes semantics brittle |
-| Own finite solver | FR-002 | Wrap third-party scanner | Core algorithm/evidence would disappear; retain |
-| Summary/SCC module | FR-005 | Inline whole program | Recursion/shared callee handling and bounded reusable relations lost |
-| Dependency cache | FR-007 | Always cold | Cold remains oracle/fallback; incrementality is explicit project claim |
-| Coverage diagnostics | SEC-002 | Boolean finding result | False assurance from unsupported behavior; mandatory |
-| Static report | FR-008/UX-001 | Raw JSON only | Human trace inspection worsens; keep small renderer, not SPA |
-| SQL/Redis/Kafka/Kubernetes | None | Files and one process | No important property lost; excluded |
-| Runtime LLM | None | Deterministic analysis | Would add cost/non-determinism without semantic guarantee; excluded |
+The [frontend](internal/frontend) snapshots the module, checks paths and module directives, and loads packages with an approved Go toolchain. The loader uses pre-resolved dependencies and a scrubbed environment. By default, Linux isolates its network access. See [isolation requirements](OPERATIONS.md#check-isolation) and the [threat model](THREAT_MODEL.md).
 
-API compatibility: version1 JSON input/output; reject unknown major versions. Additive output metadata allowed within minor revisions; locked acceptance behavior cannot change silently. Cache schema upgrade invalidates old caches; no database migrations. CLI error envelopes do not include secret literal content. Logs to stderr are diagnostic, JSON stdout is machine-only. Structured counters: nodes/edges/work/unknowns/cache hits/invalidation count; timing is separate from semantic hashes. No OpenTelemetry stack for a one-shot tool; introduce only if a real service later justifies it.
+Typed static single assignment (SSA) form exposes value transfers. Rapid type analysis (RTA) bounds the set of candidate callees for supported indirect calls. Missing or excessive targets produce diagnostics. The [policy](internal/policy) matches fully qualified symbols and validates argument and result slots.
+
+### Connect calls and returns
+
+The [summary solver](internal/summary) records relationships between parameters, receivers, heap locations, sources, returns and sinks. Each call applies those relationships to its own arguments. This keeps a return from one call from flowing into an unrelated caller.
+
+Recursive functions form strongly connected components in the call graph. A worklist revisits dependent summaries until they stop changing or the work budget runs out. The analysis is path-insensitive and uses context-insensitive summaries. A witness describes a possible abstract path. Branch conditions along it may be mutually exclusive.
+
+### Approximate the heap
+
+Allocation sites identify abstract objects. Field paths retain two levels of detail and then use a wildcard. Map keys and slice indices share abstract locations. Weak updates union facts, which can preserve extra possibilities. See the [semantic limits](LIMITATIONS.md#semantic-boundaries) for unsupported constructs and modeling assumptions.
+
+## Incremental analysis
+
+The [cache](internal/incremental) is optional. A clean `--no-cache` run provides the comparison for each edited snapshot.
+
+1. **Check identity.** The [environment descriptor](internal/incremental/cache.go) covers schema and analyzer versions, Go and x/tools, platform, tags, module and dependency metadata, policy, dynamic targets, global initializers and work budget. Function identities and body hashes distinguish local changes.
+2. **Find affected callers.** Compare functions across snapshots. The [invalidation logic](internal/incremental/invalidate.go) uses dependencies from both the old and new graphs, so a deleted call can invalidate its former callers.
+3. **Recompute.** A body edit with unchanged effects can stop propagation early. For changed effects, rebuild affected summaries from the bottom of the lattice so deleted facts can disappear. Fall back to full analysis when reuse cannot be justified.
+4. **Publish.** A writer lock serializes updates. The store stages immutable objects and manifests, checks digests and publishes through atomic renames with batched synchronization or a per-file fallback. The index can be rebuilt. Corrupt entries are quarantined or recomputed.
+
+A cold and a warm report must agree on coverage, reasons, diagnostics and findings, including witnesses. Cache and timing metadata are outside that comparison. The [paired measurements](BENCHMARKS.md#incremental-edits) and [edit tests](internal/incremental/incremental_test.go) cover different changes.
+
+## Reporting and lifecycle
+
+The CLI owns validation, cancellation and report delivery. The graph stays immutable during a run. The solver owns its summary maps and the cache store owns its lock. A failed load cannot be replaced by stale cached results.
+
+| Outcome | What a caller receives |
+| --- | --- |
+| Rejected input or failed I/O | JSON error on stderr and exit `2` |
+| Unsupported behavior or exhausted analysis budget | Incomplete coverage with reasons and exit `3` when a report can be emitted |
+| Completed analysis | Findings and coverage for the declared model, with exit `0` or `1` |
+
+[Report adapters](internal/report) produce bounded JSON, SARIF 2.1.0 or escaped, self-contained HTML for source analysis. No target executable, hosted service, database or runtime language model is required. See [CLI contracts](API_SPEC.md) for versioned fields and [decision records](DECISIONS.md) for the tradeoffs.

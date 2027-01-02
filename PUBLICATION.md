@@ -1,9 +1,24 @@
-# Public release checklist
+# Release checklist
 
-Publish the product root only: implementation, meaningful tests, original fixtures, dependency pins, build scripts, CI, product documentation and small vetted evidence. Exclude credentials, environment files, private personal material, raw agent transcripts, caches, downloaded toolchains and generated worktrees. Tests are essential reproducibility material, not disposable development clutter.
+[All docs](docs/README.md) · [Verification](VERIFICATION.md) · [Dependencies](DEPENDENCIES.md) · [Security policy](SECURITY.md)
 
-Run `make security-local` and inspect the staging index and Git history. Check licenses, claims, dependency notices, example provenance and all generated evidence. The allowlist/regex scanner is a preflight, not proof of no secrets. No source under analysis should be published without permission. The initial examples are original and synthetic.
+## Review the public tree
 
-A release needs current-toolchain clean reproduction and the applicable acceptance gate. Never describe a kernel milestone as the complete source analyzer. Pin action commits, keep CI credentials read-only and do not execute untrusted pull-request code with repository write secrets. Publish a real workflow badge only after the workflow exists. Verify a fresh public clone and links after publication.
+- [ ] Include implementation, meaningful tests, original fixtures, dependency pins, build scripts, CI, documentation and reviewed evidence.
+- [ ] Exclude credentials, environment files, personal material, raw sessions, downloaded tools, generated worktrees and caches. Confirm permission for any source used in examples.
+- [ ] Run `make security-local`. Inspect the staging index, file contents and Git history separately. The scanner can miss sensitive material.
+- [ ] Review the [license](LICENSE), [notices](NOTICE), [dependency inventory](DEPENDENCIES.md) and fixture provenance.
 
-Use experimental `0.x` releases (`v0.1.0`) to reflect experimental prototype scope and disclosed operational boundaries (no kernel-enforced OS quota `HA-004`, correlated autonomous review vs external audit, and WSL2/ext4 benchmark host disclosure). No production-support, vulnerability-free, or performance-superiority claim is made. Original source and documentation are MIT-licensed; dependencies and the unmodified OASIS SARIF v2.1.0 JSON Schema retain their own licenses and notices (see `NOTICE` and `DEPENDENCIES.md`).
+## Check the release
+
+- [ ] Reproduce the build with the [pinned compiler](.go-version) and run the applicable [acceptance checks](ACCEPTANCE_SPEC.md).
+- [ ] Verify the dependency scan, source isolation checks and report escaping tests. Resolve critical and high findings.
+- [ ] Keep CI actions pinned by commit, grant read-only permissions and keep write credentials away from pull-request code.
+- [ ] Match every release claim to [recorded evidence](CLAIMS_EVIDENCE.md). Include failed, blocked or unrun checks and disclose the benchmark environment.
+- [ ] Record the revision, platform, toolchain and checksum for any binary release.
+
+## Publish and confirm
+
+Use an experimental `0.x` version. Document the supported model, the storage quota gap (`HA-004`) and the limits of automated review. Avoid claims of production support, universal safety or performance superiority.
+
+After publication, verify the README, links and demos from a fresh public clone. Check the [workflow results](https://github.com/C-X1an/taintloom/actions/workflows/verify.yml) for the exact published revision.

@@ -1,32 +1,62 @@
-# Evaluation and benchmark plan
+# Benchmarks
 
-Every result has two axes: the test command status and the product coverage. PASS means the test met its assertions; it does not mean all product requirements passed. Target performance is not observed performance. Design capacity, tested capacity and real production usage remain separate.
+[All docs](docs/README.md) · [Evaluation methods](EVALUATION.md) · [Verification report](VERIFICATION_REPORT.md) · [Raw data](benchmarks/raw)
 
-| ID | Claim | Workload | Protocol | Summary/interpretation | Raw output |
-| --- | --- | --- | --- | --- | --- |
-| B01 | Kernel fixed-point correctness | all 4096 directed non-self edge subsets on one fixed-labelled four-node graph plus1000 seeded varied graphs | independent Python DFS/simple-path oracle; all edge/category paths | exact finding equality; validate each witness; no latency claim | verification/raw; oracle JSON |
-| B02 | Cold scale target | 100k nodes/200k edges/one source; 5 published seeds | 2vCPU4GB Linux; warm binary once, then10 measured runs/seed; separate process; perf_counter + OS RSS | p50/p95/p99 descriptive, peak RSS, all failures; 50 samples insufficient for robust extreme-tail SLA | benchmarks/raw/cold.jsonl |
-| B03 | Incremental speed/correctness | Go fixture corpus;10% leaf edits; add/delete/rename/model edits | 5 seeds x10 paired cold/warm, randomized order; same binary/environment; discard no slow runs | exact normalized equality then median ratio; report distribution/CI bootstrap | benchmarks/raw/incremental.jsonl |
-| B04 | Precision on declared corpus | original paired positive/negative source fixtures, per rule | labels reviewed independently from implementation; category-stratified | TP/FP/FN/TN; denominator and unsupported count; not real-world accuracy | evals/labels.json + raw results |
-| B05 | Recovery and invalidation | crash publication stages; corrupt object/index; stale policy | bounded isolated subprocesses; deterministic crashpoints; real filesystem | recover/recompute or explicit failure; no stale success | verification/raw/recovery |
-| B06 | Resource denial | max+1 byte/node/edge/depth; long witness; concurrent cache | OS-observed peak process tree usage; deadline/cancel | bounded rejection and honest incomplete; no global host safety claim | verification/raw/security |
+How long does a large graph take to solve? After a Go edit, how much work can be reused without changing the result? These are separate experiments on synthetic workloads.
 
-## Independent reference and tests-that-can-fail
+## Cold graph analysis
 
-Kernel oracle enumerates reachable simple paths independently, not by calling production transfer code. Validate finding tuples and witness endpoints/edges/category sanitizers. Permute graph input order and compare output bytes. Cycles, multiple origins, mixed sanitizer categories and unknown nodes need explicit tests.
+**B02 · 100,000 nodes · 200,000 edges · one origin**
 
-Targeted mutations: remove sanitizer category check, suppress unknown incompleteness, bypass work-budget handling, remove source seed, and invert sink category filter. In an isolated copy: baseline test PASS; mutate one line; same targeted test FAIL for expected assertion (compilation failure does not count); restore exact bytes; same test PASS. Capture all commands/hashes. Full frontend/cache mutations later cover missing old-dependency invalidation and ignored model digest. No mutation score claim beyond enumerated mutants.
+The graph solver ran in a separate process for each sample. After a small 1,000-node warmup, the runner measured ten runs for each of five seeds and kept all 50 samples.
 
-Fuzzing: strict graph decoder and solver under fixed limits; seed corpus valid/malformed; 10-second smoke per PR, 60-second scheduled/manual campaign. A crash or panic fails; a clean bounded campaign is not proof of total robustness. Property tests record seeds.
+| Median | p95 | p99 | Maximum | Peak RSS |
+| ---: | ---: | ---: | ---: | ---: |
+| 0.5775 s | **0.6762 s** | 0.6886 s | 0.6941 s | **188.39 MiB** |
 
-Source-level corpus must be genuine Go files loaded by the real frontend. A handcrafted IR demo cannot pass source integration. Include positive and negative variants for direct/cross-function flows, recursion, fields/aliases, interfaces, same-name functions, supported sanitizer wrapper, unsupported reflection/cgo and deleted calls. Maintain labels outside implementation.
+Both p95 time and peak resident memory were below the numerical targets of 10 seconds and 1 GB on the [measured host](#measurement-conditions). These timings cover explicit graph analysis. They exclude Go module loading and summary construction.
 
-Independent verifier initially read-only: receive locked specs/source/claims/commands, identify ways tests could pass while code is wrong, write dated findings before edits. Separate author/test/verifier roles where the runtime allows. Same-model reviewers are correlated; disclose this, do not call it independent external audit. Integrator fixes validated issues then reruns affected and full gates. At seed generation only self-review is possible; full independent gate NOT RUN.
+[All 50 graph runs](benchmarks/raw/cold.jsonl) · [Protocol and seeds](benchmarks/raw/summary.json)
 
-## Machine evidence
+## Incremental edits
 
-`scripts/run_evidence.py` wraps argv without a shell. Captures UUID run ID, UTC timestamps, monotonic duration, cwd, git commit/dirty state, command, runtime/platform fingerprint, allowlisted environment keys, exit code, bounded stdout/stderr files and SHA256, category, requirement IDs, expected exits and derived status. Logs reside `.work/evidence/`; vetted synthetic summaries may be exported. Secrets must never be supplied via argv/environment capture. Capture is provenance, not tamper-proof attestation.
+**B03 · 200 leaf functions · 20 edited per pair · 50 pairs**
 
-Benchmarks publish all seeds, raw samples, host description, toolchain/binary/source hashes, warmup/repetition policy and errors. Use a simple standalone Python standard-library HTML/table renderer; optional plots must derive from raw data. Never choose the fastest run as representative. Noise: fixed concurrency1, no background installs, report CPU scaling/VM status, repeated baseline. If variance remains high, report inconclusive rather than changing the workload secretly.
+The runner populated a cache, edited the module and ran warm and cold analysis in randomized order. **All 50 pairs agreed** on coverage, reasons, diagnostics and findings, including witness paths. Warm runs reused 192 or 193 of 213 summaries.
 
-Clean environment: new isolated public-only copy; empty owned caches or explicitly separate cold/warm caches; exact pinned toolchain; bootstrap/fmt/build/vet/unit/contract/integration/acceptance/security/fuzz/demo. The current sandbox's old Go compiler only establishes seed compatibility, not target-release verification.
+![Distribution of warm time divided by cold time. Constant edits had a median ratio of 0.3020 and flow changes 0.3658. Individual samples appear on both sides of the 0.50 median target.](docs/assets/edits.svg)
+
+| Edit | Pairs | Median warm/cold |
+| --- | ---: | ---: |
+| Change body constants without changing the flow | 25 | 0.3020 |
+| Remove a flow and invalidate affected callers | 25 | 0.3658 |
+| **Both edit types** | **50** | **0.3525** |
+
+The median warm run took **0.1096 s** and the median cold run took **0.3224 s**. The runner computes a ratio for each pair before taking the median. The bootstrap 95% interval for that median was **0.3337–0.3750**. The p95 ratio was 0.5196. The 0.50 target applies to the median.
+
+[All 50 pairs](benchmarks/raw/incremental.jsonl) · [Structural edit tests](internal/incremental/incremental_test.go)
+
+## Measurement conditions
+
+| Field | Recorded value |
+| --- | --- |
+| Revision | [`b7589ab`](https://github.com/C-X1an/taintloom/commit/b7589ab5d35ba72aa336196e0acb8c101214c1b7) · clean tree · [binary digest](benchmarks/raw/summary.json) |
+| Environment | Go 1.27.4 on WSL2 Linux x86-64, `GOMAXPROCS=2` |
+| Hardware | Intel Core i9-13900H, 20 logical CPUs, 16 GB host memory |
+| Storage | Linux ext4 for execution and temporary files, 9p for the results directory |
+| Sampling | Five seeds per workload, ten repetitions each, no discarded outliers |
+
+The [reference target](ACCEPTANCE_SPEC.md) calls for 2 vCPUs and 4 GB. The measured host had more resources. `GOMAXPROCS=2` limits Go parallelism without enforcing that host configuration. Storage location can affect timings, particularly under `/mnt/c` in WSL2. These data describe the recorded workloads and host only.
+
+## Repeat the benchmarks
+
+After [setup](README.md#quick-start), use an isolated output directory to preserve the published samples.
+
+```sh
+make build
+GOMAXPROCS=2 TMPDIR="$PWD/.work/tmp" \
+  python3 benchmarks/run_benchmarks.py \
+  --binary .work/bin/taintloom --out-dir .work/benchmarks
+```
+
+The [runner](benchmarks/run_benchmarks.py) writes `cold.jsonl`, `incremental.jsonl` and `summary.json`. The Makefile's `make benchmark` target writes directly to the tracked `benchmarks/raw/` directory. Use it only when intentionally refreshing the evidence.

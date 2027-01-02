@@ -1,6 +1,9 @@
 # TaintLoom product requirements
 
-Status: locked release target, not a statement that all capabilities exist. The supplied implementation is an IR kernel; Go source analysis, interprocedural summaries and persistent incremental caching remain implementation work.
+[All docs](docs/README.md) · [Acceptance criteria](ACCEPTANCE_SPEC.md) · [Architecture](ARCHITECTURE.md) · [Results](VERIFICATION_REPORT.md)
+
+> [!NOTE]
+> These are the locked release targets. Read the [claims and evidence](CLAIMS_EVIDENCE.md) for measured behavior and [limitations](LIMITATIONS.md) for the supported scope.
 
 ## Thesis and user problem
 

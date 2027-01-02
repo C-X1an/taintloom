@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 838 296" width="838" height="296" role="img" aria-labelledby="title desc">
+  <title id="title">Paired analysis times by edit type</title>
+  <desc id="desc">Each dot is one of 50 warm to cold time ratios from benchmarks/raw/incremental.jsonl. The median target is 0.50. Body constant edits have a median of 0.3020. Edits that remove flows have a median of 0.3658.</desc>
+  <rect x="1" y="1" width="836" height="294" rx="15" fill="#0f1d2d" stroke="#304255"/>
+  <path d="M164 55V238M254 55V238M344 55V238M434 55V238M614 55V238M704 55V238M794 55V238" stroke="#304255"/>
+  <path d="M524 55V238" stroke="#ccdae7" stroke-dasharray="5 5"/>
+  <path d="M164 238H794" stroke="#74889c"/>
+  <g font-family="system-ui, sans-serif" font-size="17" fill="#ccdceb">
+    <text x="25" y="34" font-weight="600" fill="#f6fafc">Warm time / cold time</text>
+    <text x="524" y="34" text-anchor="middle">Median target</text>
+    <text x="794" y="34" text-anchor="end">50 pairs</text>
+    <text x="25" y="96" fill="#83f5d7" font-weight="600">Constant</text>
+    <text x="25" y="119" fill="#83f5d7">edits</text>
+    <text x="25" y="181" fill="#ffba88" font-weight="600">Flow</text>
+    <text x="25" y="204" fill="#ffba88">changes</text>
+    <g text-anchor="middle">
+      <text x="164" y="270">0.10</text>
+      <text x="254" y="270">0.20</text>
+      <text x="344" y="270">0.30</text>
+      <text x="434" y="270">0.40</text>
+      <text x="524" y="270">0.50</text>
+      <text x="614" y="270">0.60</text>
+      <text x="704" y="270">0.70</text>
+      <text x="794" y="270">0.80</text>
+    </g>
+  </g>
+  <!-- Each x coordinate is 164 + 900 × (ratio − 0.10). Dots stack to avoid overlap. -->
+  <g fill="#83f5d7">
+    <circle cx="245.54" cy="102.0" r="4.8"/>
+    <circle cx="272.36" cy="102.0" r="4.8"/>
+    <circle cx="292.25" cy="102.0" r="4.8"/>
+    <circle cx="303.86" cy="102.0" r="4.8"/>
+    <circle cx="309.08" cy="113.2" r="4.8"/>
+    <circle cx="318.08" cy="102.0" r="4.8"/>
+    <circle cx="324.83" cy="113.2" r="4.8"/>
+    <circle cx="333.65" cy="102.0" r="4.8"/>
+    <circle cx="337.07" cy="113.2" r="4.8"/>
+    <circle cx="341.12" cy="90.8" r="4.8"/>
+    <circle cx="345.17" cy="102.0" r="4.8"/>
+    <circle cx="345.62" cy="124.4" r="4.8"/>
+    <circle cx="345.80" cy="79.6" r="4.8"/>
+    <circle cx="350.21" cy="113.2" r="4.8"/>
+    <circle cx="355.61" cy="90.8" r="4.8"/>
+    <circle cx="388.91" cy="102.0" r="4.8"/>
+    <circle cx="401.69" cy="102.0" r="4.8"/>
+    <circle cx="433.82" cy="102.0" r="4.8"/>
+    <circle cx="468.65" cy="102.0" r="4.8"/>
+    <circle cx="476.57" cy="113.2" r="4.8"/>
+    <circle cx="482.15" cy="102.0" r="4.8"/>
+    <circle cx="488.00" cy="113.2" r="4.8"/>
+    <circle cx="501.68" cy="102.0" r="4.8"/>
+    <circle cx="574.31" cy="102.0" r="4.8"/>
+    <circle cx="639.83" cy="102.0" r="4.8"/>
+  </g>
+  <g fill="#ffba88">
+    <circle cx="345.53" cy="185.0" r="4.8"/>
+    <circle cx="354.98" cy="196.2" r="4.8"/>
+    <circle cx="372.17" cy="185.0" r="4.8"/>
+    <circle cx="376.58" cy="196.2" r="4.8"/>
+    <circle cx="381.53" cy="173.8" r="4.8"/>
+    <circle cx="385.94" cy="185.0" r="4.8"/>
+    <circle cx="386.66" cy="207.4" r="4.8"/>
+    <circle cx="386.75" cy="162.6" r="4.8"/>
+    <circle cx="389.18" cy="196.2" r="4.8"/>
+    <circle cx="393.23" cy="173.8" r="4.8"/>
+    <circle cx="395.21" cy="218.6" r="4.8"/>
+    <circle cx="395.93" cy="151.4" r="4.8"/>
+    <circle cx="403.22" cy="185.0" r="4.8"/>
+    <circle cx="405.83" cy="196.2" r="4.8"/>
+    <circle cx="408.89" cy="173.8" r="4.8"/>
+    <circle cx="414.02" cy="207.4" r="4.8"/>
+    <circle cx="420.77" cy="185.0" r="4.8"/>
+    <circle cx="421.13" cy="196.2" r="4.8"/>
+    <circle cx="421.67" cy="173.8" r="4.8"/>
+    <circle cx="423.47" cy="162.6" r="4.8"/>
+    <circle cx="425.45" cy="207.4" r="4.8"/>
+    <circle cx="432.02" cy="185.0" r="4.8"/>
+    <circle cx="438.59" cy="196.2" r="4.8"/>
+    <circle cx="501.50" cy="185.0" r="4.8"/>
+    <circle cx="740.99" cy="185.0" r="4.8"/>
+  </g>
+</svg>

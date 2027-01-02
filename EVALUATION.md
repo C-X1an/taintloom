@@ -1,32 +1,50 @@
-# Evaluation and benchmark plan
+# Evaluation methods
 
-Every result has two axes: the test command status and the product coverage. PASS means the test met its assertions; it does not mean all product requirements passed. Target performance is not observed performance. Design capacity, tested capacity and real production usage remain separate.
+[All docs](docs/README.md) · [Benchmarks](BENCHMARKS.md) · [Run the checks](VERIFICATION.md) · [Claims and evidence](CLAIMS_EVIDENCE.md)
 
-| ID | Claim | Workload | Protocol | Summary/interpretation | Raw output |
-| --- | --- | --- | --- | --- | --- |
-| B01 | Kernel fixed-point correctness | all 4096 directed non-self edge subsets on one fixed-labelled four-node graph plus1000 seeded varied graphs | independent Python DFS/simple-path oracle; all edge/category paths | exact finding equality; validate each witness; no latency claim | verification/raw; oracle JSON |
-| B02 | Cold scale target | 100k nodes/200k edges/one source; 5 published seeds | 2vCPU4GB Linux; warm binary once, then10 measured runs/seed; separate process; perf_counter + OS RSS | p50/p95/p99 descriptive, peak RSS, all failures; 50 samples insufficient for robust extreme-tail SLA | benchmarks/raw/cold.jsonl |
-| B03 | Incremental speed/correctness | Go fixture corpus;10% leaf edits; add/delete/rename/model edits | 5 seeds x10 paired cold/warm, randomized order; same binary/environment; discard no slow runs | exact normalized equality then median ratio; report distribution/CI bootstrap | benchmarks/raw/incremental.jsonl |
-| B04 | Precision on declared corpus | original paired positive/negative source fixtures, per rule | labels reviewed independently from implementation; category-stratified | TP/FP/FN/TN; denominator and unsupported count; not real-world accuracy | evals/labels.json + raw results |
-| B05 | Recovery and invalidation | crash publication stages; corrupt object/index; stale policy | bounded isolated subprocesses; deterministic crashpoints; real filesystem | recover/recompute or explicit failure; no stale success | verification/raw/recovery |
-| B06 | Resource denial | max+1 byte/node/edge/depth; long witness; concurrent cache | OS-observed peak process tree usage; deadline/cancel | bounded rejection and honest incomplete; no global host safety claim | verification/raw/security |
+Two questions guide the evaluation. Did the analyzer find the expected paths? Did it say where it could not finish? A test can pass because the analyzer correctly reported `INCOMPLETE`.
 
-## Independent reference and tests-that-can-fail
+## Graph oracle
 
-Kernel oracle enumerates reachable simple paths independently, not by calling production transfer code. Validate finding tuples and witness endpoints/edges/category sanitizers. Permute graph input order and compare output bytes. Cycles, multiple origins, mixed sanitizer categories and unknown nodes need explicit tests.
+**B01 · `make property`**
 
-Targeted mutations: remove sanitizer category check, suppress unknown incompleteness, bypass work-budget handling, remove source seed, and invert sink category filter. In an isolated copy: baseline test PASS; mutate one line; same targeted test FAIL for expected assertion (compilation failure does not count); restore exact bytes; same test PASS. Capture all commands/hashes. Full frontend/cache mutations later cover missing old-dependency invalidation and ignored model digest. No mutation score claim beyond enumerated mutants.
+The [independent Python oracle](scripts/oracle.py) computes category-specific reachability with Floyd–Warshall. The [Go solver](internal/flow/solve.go) uses breadth-first search with ordered neighbors. The check compares findings and verifies witness endpoints, edges, shortest length and sanitizer behavior.
 
-Fuzzing: strict graph decoder and solver under fixed limits; seed corpus valid/malformed; 10-second smoke per PR, 60-second scheduled/manual campaign. A crash or panic fails; a clean bounded campaign is not proof of total robustness. Property tests record seeds.
+- 4,096 graphs enumerate every subset of the 12 directed edges between distinct nodes in one fixed four-node graph.
+- 1,000 seeded graphs vary the inputs for a total of **5,096 cases**.
+- 1,000 additional permutations test whether input order changes the result.
 
-Source-level corpus must be genuine Go files loaded by the real frontend. A handcrafted IR demo cannot pass source integration. Include positive and negative variants for direct/cross-function flows, recursion, fields/aliases, interfaces, same-name functions, supported sanitizer wrapper, unsupported reflection/cgo and deleted calls. Maintain labels outside implementation.
+## Go examples
 
-Independent verifier initially read-only: receive locked specs/source/claims/commands, identify ways tests could pass while code is wrong, write dated findings before edits. Separate author/test/verifier roles where the runtime allows. Same-model reviewers are correlated; disclose this, do not call it independent external audit. Integrator fixes validated issues then reruns affected and full gates. At seed generation only self-review is possible; full independent gate NOT RUN.
+**B04 · `make acceptance-full`**
 
-## Machine evidence
+The [corpus labels](evals/labels.json) declare expected findings, coverage and exit codes. The [runner](evals/run_eval.py) generates original Go fixtures and checks the CLI output, including witness locations. The [recorded run](VERIFICATION_REPORT.md) covers 21 cases.
 
-`scripts/run_evidence.py` wraps argv without a shell. Captures UUID run ID, UTC timestamps, monotonic duration, cwd, git commit/dirty state, command, runtime/platform fingerprint, allowlisted environment keys, exit code, bounded stdout/stderr files and SHA256, category, requirement IDs, expected exits and derived status. Logs reside `.work/evidence/`; vetted synthetic summaries may be exported. Secrets must never be supplied via argv/environment capture. Capture is provenance, not tamper-proof attestation.
+| Cases | Expected | Observed |
+| --- | --- | --- |
+| 8 positive | A flow to the specified sink | 8 true positives, 0 missed |
+| 7 negative | No finding under the supplied policy | 7 true negatives, 0 false positives |
+| 6 unsupported | An explicit gap in coverage | 6 reported `INCOMPLETE` with exit `3` |
 
-Benchmarks publish all seeds, raw samples, host description, toolchain/binary/source hashes, warmup/repetition policy and errors. Use a simple standalone Python standard-library HTML/table renderer; optional plots must derive from raw data. Never choose the fastest run as representative. Noise: fixed concurrency1, no background installs, report CPU scaling/VM status, repeated baseline. If variance remains high, report inconclusive rather than changing the workload secretly.
+Reflection, `unsafe`, cgo, assembly, channels and goroutines account for the six unsupported cases. They are counted separately from the positive and negative cases. These fixtures do not estimate accuracy on arbitrary Go projects.
 
-Clean environment: new isolated public-only copy; empty owned caches or explicitly separate cold/warm caches; exact pinned toolchain; bootstrap/fmt/build/vet/unit/contract/integration/acceptance/security/fuzz/demo. The current sandbox's old Go compiler only establishes seed compatibility, not target-release verification.
+## Performance
+
+**B02 and B03 · [Reproduce the benchmarks](BENCHMARKS.md#repeat-the-benchmarks)**
+
+The [graph workload](BENCHMARKS.md#cold-graph-analysis) measures latency and peak memory. The [edit workload](BENCHMARKS.md#incremental-edits) first requires semantic equality between cold and warm reports, then compares elapsed time. The raw samples include every measured run.
+
+## Recovery and resource limits
+
+| Check | What the tests exercise | Evidence |
+| --- | --- | --- |
+| **B05** · Cache recovery | Deleted dependencies, changes in policy or environment, interrupted writes, competing writers and damaged objects | [Incremental tests](internal/incremental/incremental_test.go) · [CLI tests](tests/test_acceptance_full.py) |
+| **B06** · Limits | Oversized input, nesting, work exhaustion, cancellation and report caps | [Graph tests](internal/flow/flow_test.go) · [Report tests](internal/report/report_test.go) · [Source acceptance](tests/test_acceptance_full.py) |
+
+Budget tests require an explicit rejection or an incomplete report, depending on the contract. The [storage inventory](OPERATIONS.md#storage-budget) measures usage without enforcing a hard operating-system quota.
+
+## Confidence in the checks
+
+The [mutation controls](VERIFICATION.md#mutation-controls) exercise 13 specific faults. `make fuzz` runs a bounded ten-second decoder smoke test. The [review record](VERIFICATION_REPORT.md#review-findings-resolved-ac-028) documents correlated automated reviews. None of these establishes exhaustive test coverage or an independent external audit.
+
+See [evidence capture](VERIFICATION.md#capture-evidence) for command provenance and [the locked specification](ACCEPTANCE_SPEC.md) for the expected behavior of each criterion.

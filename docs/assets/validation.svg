@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="912" height="190" viewBox="0 0 912 190" role="img" aria-labelledby="title desc">
+  <title id="title">Two flows after the command is wrapped</title>
+  <desc id="desc">ValidateCommand removes the untrusted label before ExecCommand. The secret label passes through the same validator and reaches ExportTelemetry. Intermediate calls are omitted.</desc>
+  <style>
+    svg { color: #162e41; font: 600 20px ui-monospace, Consolas, monospace }
+    .paper { fill: #f5f8fb; stroke: #d5e0e9 }
+    .gate { fill: #fff; stroke: #b9cbd9 }
+    .command { color: #aa471f }
+    .token { color: #007761 }
+    .label { font: 600 17px system-ui, sans-serif }
+    .muted { fill: #617080 }
+    @media (prefers-color-scheme: dark) {
+      svg { color: #ecf5ff }
+      .paper { fill: #101b2b; stroke: #304255 }
+      .gate { fill: #1b2c40; stroke: #43607a }
+      .command { color: #ffba88 }
+      .token { color: #83f5d7 }
+      .muted { fill: #a6b5c6 }
+    }
+  </style>
+  <rect class="paper" x="1" y="1" width="910" height="188" rx="16"/>
+  <rect class="gate" x="309" y="22" width="237" height="146" rx="12"/>
+  <g fill="currentColor">
+    <text x="30" y="54">req.Command</text>
+    <text x="30" y="137">req.Token</text>
+    <text x="427" y="102" text-anchor="middle">ValidateCommand</text>
+    <text x="678" y="54" class="muted">ExecCommand</text>
+    <text x="678" y="137">ExportTelemetry</text>
+  </g>
+  <g class="command" fill="currentColor">
+    <text class="label" x="30" y="78">untrusted</text>
+    <text class="label" x="678" y="78">Flow stopped</text>
+    <circle cx="202" cy="54" r="6"/>
+    <path d="M202 54H501M499 45l18 18m0-18-18 18" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>
+  </g>
+  <g class="token" fill="currentColor">
+    <text class="label" x="30" y="161">secret</text>
+    <text class="label" x="678" y="161">Finding reported</text>
+    <circle cx="202" cy="137" r="6"/>
+    <path d="M202 137H649m-11-10 11 10-11 10" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </g>
+</svg>

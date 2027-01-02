@@ -1,17 +1,34 @@
 # Limitations
 
-TaintLoom v0.1.0 is an experimental information-flow analyzer covering explicit JSON IR graphs (`analyze-ir`) and a declared bounded Go source subset (`analyze`).
+[All docs](docs/README.md) · [Architecture](ARCHITECTURE.md) · [Threat model](THREAT_MODEL.md) · [Verification report](VERIFICATION_REPORT.md)
+
+TaintLoom is an experimental possible-flow analyzer. A witness describes how facts travel through an abstraction. It cannot establish that an execution will take that path.
 
 ## Semantic boundaries
 
-- **Path- and context-insensitive:** Both the IR kernel and Go summary solver are path-insensitive possible-flow analyzers. Witnesses are abstract paths, not feasible execution traces or confirmed exploits. Summary instantiation avoids cross-return confusion across callers, while individual function summaries remain context-insensitive over callers.
-- **Heap & call abstraction:** Struct fields are tracked to depth 2 (excluding pointer-dereference prefix `^`) then collapsed to wildcard (`*`); maps and slices aggregate indices/keys under wildcard (`[]`); updates are weak (union). Dynamic/interface calls use module-rooted RTA capped at 16 targets; empty or exceeding target sets emit `unsupported:dynamic_call` and conservatively propagate arguments to returns.
-- **Unsupported Go constructs:** `reflect`, `unsafe`, `cgo` (including raw-string ``import `C` ``), assembly/bodyless extern functions, channels, goroutines, `recover()` (`unsupported:recover`), unresolvable higher-order closure captures (`unsupported:closure_capture`), and unmodelled external calls are outside v1 semantics and mark coverage `INCOMPLETE` (exit 3). `COMPLETE` covers only the declared snapshot, v1 subset, and operator policy model — never proof that a program is safe.
-- **Package `init()` and mutable globals:** Package-level `var` initializers and `func init()` global assignments propagate into functions that sink those globals (`collectInitGlobalFindings`), and global initializer changes conservatively invalidate the entire module cache via `GlobalsInitHash`. Arbitrary runtime ordering among non-init mutations of mutable globals remains path-insensitive.
-- **Model trust:** Policy models are operator-supplied. An inaccurate sanitizer model can hide a real flow; signature mismatches conservatively disable sanitization and emit `INCOMPLETE`.
+| Area | Scope and impact |
+| --- | --- |
+| Coverage | `COMPLETE` applies to the supplied graph or the analyzed Go snapshot, supported subset and operator policy. It cannot certify safety. |
+| Paths and calls | The graph and source analyses are path-insensitive. Go summaries are context-insensitive and instantiated at each call. Branches can contribute facts even if their conditions conflict. |
+| Heap | Fields retain two levels of detail, excluding the `^` dereference prefix. Deeper paths use `*`. Maps and slices merge keys and indices under `[]`. Weak updates may retain extra facts. |
+| Dynamic dispatch | RTA considers up to 16 targets. Empty or excessive target sets trigger `unsupported:dynamic_call` and conservative propagation from arguments to returns. |
+| Globals | Package-level initializers and `init()` assignments can reach sinks. Changes to initialization invalidate the module cache. Arbitrary runtime ordering of mutable globals remains path-insensitive. |
+| Policy | A mistaken sanitizer contract can hide a flow. Signature mismatches disable sanitization and cause incomplete coverage. |
 
-## Platform, security, and operational boundaries
+## When coverage is incomplete
 
-- **Linux x86-64 / WSL2 target:** The CLI uses Linux `O_NOFOLLOW`/`O_NONBLOCK` file opens, `flock`, batched `syncfs(2)` (with automatic per-file `fsync` fallback), and prefers read-only `bwrap --unshare-net` (with `--ro-bind` `GOMODCACHE`) falling back to Linux `unshare -r -n` network namespace isolation. Hosts where Bubblewrap and unprivileged user namespaces are unavailable fail closed with `unsupported_environment` unless `--allow-unisolated-loader` is explicitly passed (which records `isolation: "env_scrub_only_unisolated"` in report metadata). Windows/macOS native source loading is not claimed.
-- **Incremental performance & filesystem sensitivity (B03):** On a native WSL2 Linux ext4 filesystem (`GOMAXPROCS=2`), 50 paired runs on the 200-leaf corpus (10% edited, alternating 25 body-constant early-cutoff edits and 25 semantic flow-removing edits) achieve 50/50 exact warm == cold semantic equality, 90.1%–90.6% summary reuse, and a combined median warm/cold ratio of `0.3525` (`<=0.50` target met; bootstrap 95% CI `[0.3337, 0.3750]`; `body_constant_edit` median `0.3020`, `semantic_flow_change` median `0.3658`). Executing the binary or storing temp/cache directories on Windows NTFS mounted over WSL2 9p (`/mnt/c`) incurs heavy virtualization overhead and degrades ratios. Structural, signature, import, unused-import, `//line`, closure, interface, tight-work-budget, or global-var edits conservatively fall back to full isolated analysis.
-- **Verification boundaries:** The IR oracle covers 5,096 finite graphs; mutation testing covers 13 enumerated critical faults; the Go eval corpus covers 21 synthetic fixtures plus adversarial Go language construct regressions; fuzzing is bounded to 10s smoke runs. Local `go test -race` requires `gcc` (absent on local WSL2; executed on GitHub Actions `ubuntu-latest`). Disk monitoring (`scripts/disk_budget.py`) is an inventory check (`~1.13 GB` conservative accounting across workspace, owned cache, and Go 1.27.4 toolchain), not a kernel-enforced filesystem quota (`HA-004`). Adversarial reviews were performed within autonomous agent sessions and are not an independent external third-party audit.
+Reflection, `unsafe`, cgo, assembly, bodyless external functions, channels, goroutines, `recover()`, unresolved closure captures and unmodeled external calls fall outside the supported semantics. Work exhaustion, cancellation and output truncation can also affect coverage.
+
+Check the [report](API_SPEC.md#reports) for reasons and diagnostics. Exit `3` takes precedence over finding count. The [walkthrough](docs/demo/README.md) includes an unresolved call with no findings.
+
+## Platform and performance
+
+- **Linux x86-64** is the supported CLI target. WSL2 with a Linux filesystem is suitable. Native Windows and macOS source analysis have no support claim.
+- **Isolation** depends on read-only Bubblewrap with a separate network namespace or the `unshare` network fallback. See [the loader requirements](OPERATIONS.md#check-isolation) and the [explicit fallback behavior](API_SPEC.md#analyze-go).
+- **Reuse** depends on the edit. Signature, import, file structure, line directive, closure, interface, global initializer and tight-budget changes can trigger full analysis. The [measured workload](BENCHMARKS.md) covers two kinds of leaf edits on a specific host. Storage on `/mnt/c` can add significant overhead.
+
+## Evidence boundaries
+
+The [evaluation](EVALUATION.md) uses synthetic examples, a finite graph corpus and targeted regressions. Fuzzing and the [13 mutation controls](VERIFICATION.md#mutation-controls) are bounded. The [dated report](VERIFICATION_REPORT.md) distinguishes local tests from CI race detection and documents correlated automated reviews. There was no independent external audit.
+
+[Storage monitoring](OPERATIONS.md#storage-budget) measures usage without a kernel-enforced quota. That operational gap remains recorded as `HA-004`.
